@@ -17,41 +17,63 @@ open class SimpleChannelBenchmark {
     @Volatile
     private var sink: Int = 0
 
-    @Benchmark
-    fun cancellable() = runBlocking {
-        val ch = CancellableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
+    private interface Channel {
+        suspend fun send(value: Int)
+        suspend fun receive(): Int
+    }
+
+    private class CancellableChannel : Channel {
+        private val channel = Channel<Int>()
+
+        override suspend fun send(value: Int) {
+            channel.send(value)
         }
 
-        launch {
-            repeat(iterations) { sink = ch.receive() }
+        override suspend fun receive(): Int {
+            return channel.receive()
+        }
+    }
+
+    private class CancellableReusableChannel : Channel {
+        private val channel = Channel<Int>(Channel.RENDEZVOUS)
+
+        override suspend fun send(value: Int) {
+            channel.send(value)
+        }
+
+        override suspend fun receive(): Int {
+            return channel.receive()
+        }
+    }
+
+    private class NonCancellableChannel : Channel {
+        private val channel = Channel<Int>(Channel.UNLIMITED)
+
+        override suspend fun send(value: Int) {
+            channel.send(value)
+        }
+
+        override suspend fun receive(): Int {
+            return channel.receive()
         }
     }
 
     @Benchmark
-    fun cancellableReusable() = runBlocking {
-        val ch = CancellableReusableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
-        }
-
-        launch {
-            repeat(iterations) { sink = ch.receive() }
-        }
-    }
+    fun cancellable() = runBenchmark(CancellableChannel())
 
     @Benchmark
-    fun nonCancellable() = runBlocking {
-        val ch = NonCancellableChannel()
+    fun cancellableReusable() = runBenchmark(CancellableReusableChannel())
+
+    @Benchmark
+    fun nonCancellable() = runBenchmark(NonCancellableChannel())
+
+    private suspend fun runBenchmark(channel: Channel) {
         launch {
-            repeat(iterations) { ch.send(it) }
+            repeat(iterations) { channel.send(it) }
         }
 
         launch {
-            repeat(iterations) {
-                sink = ch.receive()
-            }
+            repeat(iterations) { sink = channel.receive() }
         }
     }
 }
