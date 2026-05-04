@@ -6,10 +6,8 @@ import kotlinx.coroutines.scheduling.*
 import kotlinx.coroutines.selects.select
 import org.openjdk.jmh.annotations.*
 import java.lang.Integer.max
-import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.Phaser
 import java.util.concurrent.TimeUnit
-
 
 /**
  * Benchmark to measure channel algorithm performance in terms of average time per `send-receive` pair;
@@ -26,34 +24,32 @@ import java.util.concurrent.TimeUnit
 @BenchmarkMode(Mode.Throughput)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
 @State(Scope.Benchmark)
-open class ChannelProducerConsumerBenchmark {
+open class ChannelProducerConsumerBenchmark(
+    private val coroutineScope: CoroutineScope,
+    private val dispatcherCreator: DispatcherCreator,
+    private val channelCreator: ChannelCreator,
     @Param
-    private var _0_dispatcher: DispatcherCreator = DispatcherCreator.DEFAULT
-
+    private var _0_dispatcher: String = "DEFAULT",
     @Param
-    private var _1_channel: ChannelCreator = ChannelCreator.RENDEZVOUS
-
+    private var _1_channel: String = "RENDEZVOUS",
     @Param("0", "1000")
-    private var _2_coroutines: Int = 0
-
+    private var _2_coroutines: Int = 0,
     @Param("false", "true")
-    private var _3_withSelect: Boolean = false
-
+    private var _3_withSelect: Boolean = false,
     @Param("1", "2", "4", "8", "16") // local machine
 //    @Param("1", "2", "4", "8", "16", "32", "64", "128") // Server
-    private var _4_parallelism: Int = 0
-
+    private var _4_parallelism: Int = 0,
     @Param("50")
     private var _5_workSize: Int = 0
-
+) {
     private lateinit var dispatcher: CoroutineDispatcher
     private lateinit var channel: Channel<Int>
 
     @InternalCoroutinesApi
     @Setup
     fun setup() {
-        dispatcher = _0_dispatcher.create(_4_parallelism)
-        channel = _1_channel.create()
+        dispatcher = dispatcherCreator.create(_4_parallelism, _0_dispatcher)
+        channel = channelCreator.create(_1_channel)
     }
 
     @Benchmark
@@ -84,8 +80,8 @@ open class ChannelProducerConsumerBenchmark {
         val phaser = Phaser(producers + consumers + 1)
         // Run producers
         repeat(producers) {
-            GlobalScope.launch(dispatcher) {
-                val dummy = if (_3_withSelect) _1_channel.create() else null
+            coroutineScope.launch(dispatcher) {
+                val dummy = if (_3_withSelect) channelCreator.create(_1_channel) else null
                 repeat(n / producers) {
                     produce(it, dummy)
                 }
@@ -94,8 +90,8 @@ open class ChannelProducerConsumerBenchmark {
         }
         // Run consumers
         repeat(consumers) {
-            GlobalScope.launch(dispatcher) {
-                val dummy = if (_3_withSelect) _1_channel.create() else null
+            coroutineScope.launch(dispatcher) {
+                val dummy = if (_3_withSelect) channelCreator.create(_1_channel) else null
                 repeat(n / consumers) {
                     consume(dummy)
                 }
@@ -131,18 +127,33 @@ open class ChannelProducerConsumerBenchmark {
     }
 }
 
-enum class DispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism ->  ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+interface DispatcherCreator {
+    fun create(parallelism: Int, type: String): CoroutineDispatcher
 }
 
-enum class ChannelCreator(private val capacity: Int) {
-    RENDEZVOUS(Channel.RENDEZVOUS),
-    BUFFERED_16(16),
-    BUFFERED_64(64),
-    BUFFERED_UNLIMITED(Channel.UNLIMITED);
+class DefaultDispatcherCreator : DispatcherCreator {
+    override fun create(parallelism: Int, type: String): CoroutineDispatcher {
+        return when (type) {
+            "FORK_JOIN" -> ForkJoinPool(parallelism).asCoroutineDispatcher()
+            else -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher()
+        }
+    }
+}
 
-    fun create(): Channel<Int> = Channel(capacity)
+interface ChannelCreator {
+    fun create(type: String): Channel<Int>
+}
+
+class DefaultChannelCreator : ChannelCreator {
+    override fun create(type: String): Channel<Int> {
+        return when (type) {
+            "RENDEZVOUS" -> Channel(Channel.RENDEZVOUS)
+            "BUFFERED_16" -> Channel(16)
+            "BUFFERED_64" -> Channel(64)
+            "BUFFERED_UNLIMITED" -> Channel(Channel.UNLIMITED)
+            else -> throw UnsupportedOperationException("Unsupported channel type: $type")
+        }
+    }
 }
 
 private fun doWork(workSize: Int): Unit = doGeomDistrWork(workSize)
