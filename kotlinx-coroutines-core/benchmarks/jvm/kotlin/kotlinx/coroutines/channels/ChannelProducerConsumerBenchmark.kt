@@ -10,12 +10,11 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.Phaser
 import java.util.concurrent.TimeUnit
 
-
 /**
  * Benchmark to measure channel algorithm performance in terms of average time per `send-receive` pair;
  * actually, it measures the time for a batch of such operations separated into the specified number of consumers/producers.
- * It uses different channels (rendezvous, buffered, unlimited; see [ChannelCreator]) and different dispatchers
- * (see [DispatcherCreator]). If the [_3_withSelect] property is set, it invokes `send` and
+ * It uses different channels (rendezvous, buffered, unlimited; see [ChannelFactory]) and different dispatchers
+ * (see [DispatcherFactory]). If the [_3_withSelect] property is set, it invokes `send` and
  * `receive` via [select], waiting on a local dummy channel simultaneously, simulating a "cancellation" channel.
  *
  * Please, be patient, this benchmark takes quite a lot of time to complete.
@@ -28,10 +27,10 @@ import java.util.concurrent.TimeUnit
 @State(Scope.Benchmark)
 open class ChannelProducerConsumerBenchmark {
     @Param
-    private var _0_dispatcher: DispatcherCreator = DispatcherCreator.DEFAULT
+    private var _0_dispatcher: DispatcherType = DispatcherType.FORK_JOIN
 
     @Param
-    private var _1_channel: ChannelCreator = ChannelCreator.RENDEZVOUS
+    private var _1_channel: ChannelType = ChannelType.RENDEZVOUS
 
     @Param("0", "1000")
     private var _2_coroutines: Int = 0
@@ -49,11 +48,14 @@ open class ChannelProducerConsumerBenchmark {
     private lateinit var dispatcher: CoroutineDispatcher
     private lateinit var channel: Channel<Int>
 
+    private val benchmarkSetup = BenchmarkSetup()
+    private val channelFactory = ChannelFactory()
+    private val dispatcherFactory = DispatcherFactory()
+
     @InternalCoroutinesApi
     @Setup
     fun setup() {
-        dispatcher = _0_dispatcher.create(_4_parallelism)
-        channel = _1_channel.create()
+        benchmarkSetup.setup(this)
     }
 
     @Benchmark
@@ -85,7 +87,7 @@ open class ChannelProducerConsumerBenchmark {
         // Run producers
         repeat(producers) {
             GlobalScope.launch(dispatcher) {
-                val dummy = if (_3_withSelect) _1_channel.create() else null
+                val dummy = if (_3_withSelect) channelFactory.create(_1_channel) else null
                 repeat(n / producers) {
                     produce(it, dummy)
                 }
@@ -95,7 +97,7 @@ open class ChannelProducerConsumerBenchmark {
         // Run consumers
         repeat(consumers) {
             GlobalScope.launch(dispatcher) {
-                val dummy = if (_3_withSelect) _1_channel.create() else null
+                val dummy = if (_3_withSelect) channelFactory.create(_1_channel) else null
                 repeat(n / consumers) {
                     consume(dummy)
                 }
@@ -131,18 +133,39 @@ open class ChannelProducerConsumerBenchmark {
     }
 }
 
-enum class DispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism ->  ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+enum class DispatcherType {
+    FORK_JOIN, DEFAULT
 }
 
-enum class ChannelCreator(private val capacity: Int) {
-    RENDEZVOUS(Channel.RENDEZVOUS),
-    BUFFERED_16(16),
-    BUFFERED_64(64),
-    BUFFERED_UNLIMITED(Channel.UNLIMITED);
+enum class ChannelType {
+    RENDEZVOUS, BUFFERED_16, BUFFERED_64, BUFFERED_UNLIMITED
+}
 
-    fun create(): Channel<Int> = Channel(capacity)
+class BenchmarkSetup {
+    fun setup(benchmark: ChannelProducerConsumerBenchmark) {
+        benchmark.dispatcher = DispatcherFactory().create(benchmark._0_dispatcher, benchmark._4_parallelism)
+        benchmark.channel = ChannelFactory().create(benchmark._1_channel)
+    }
+}
+
+class ChannelFactory {
+    fun create(channelType: ChannelType): Channel<Int> {
+        return when (channelType) {
+            ChannelType.RENDEZVOUS -> Channel(Channel.RENDEZVOUS)
+            ChannelType.BUFFERED_16 -> Channel(16)
+            ChannelType.BUFFERED_64 -> Channel(64)
+            ChannelType.BUFFERED_UNLIMITED -> Channel(Channel.UNLIMITED)
+        }
+    }
+}
+
+class DispatcherFactory {
+    fun create(dispatcherType: DispatcherType, parallelism: Int): CoroutineDispatcher {
+        return when (dispatcherType) {
+            DispatcherType.FORK_JOIN -> ForkJoinPool(parallelism).asCoroutineDispatcher()
+            DispatcherType.DEFAULT -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher()
+        }
+    }
 }
 
 private fun doWork(workSize: Int): Unit = doGeomDistrWork(workSize)
