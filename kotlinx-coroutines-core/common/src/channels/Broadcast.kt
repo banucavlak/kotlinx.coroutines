@@ -51,7 +51,7 @@ public fun <E> CoroutineScope.broadcast(
     return coroutine
 }
 
-private open class BroadcastCoroutine<E>(
+private abstract class BroadcastCoroutineBase<E>(
     parentContext: CoroutineContext,
     protected val _channel: BroadcastChannel<E>,
     active: Boolean
@@ -67,17 +67,7 @@ private open class BroadcastCoroutine<E>(
     override val channel: SendChannel<E>
         get() = this
 
-    @Suppress("MULTIPLE_DEFAULTS_INHERITED_FROM_SUPERTYPES_DEPRECATION_WARNING") // do not remove the MULTIPLE_DEFAULTS suppression: required in K2
-    @Deprecated(level = DeprecationLevel.HIDDEN, message = "Since 1.2.0, binary compatibility with versions <= 1.1.x")
-    final override fun cancel(cause: Throwable?): Boolean {
-        cancelInternal(cause ?: defaultCancellationException())
-        return true
-    }
-
-    @Suppress("MULTIPLE_DEFAULTS_INHERITED_FROM_SUPERTYPES_DEPRECATION_WARNING") // do not remove the MULTIPLE_DEFAULTS suppression: required in K2
-    final override fun cancel(cause: CancellationException?) {
-        cancelInternal(cause ?: defaultCancellationException())
-    }
+    abstract override fun cancel(cause: Throwable?): Boolean
 
     override fun cancelInternal(cause: Throwable) {
         val exception = cause.toCancellationException()
@@ -102,11 +92,30 @@ private open class BroadcastCoroutine<E>(
     }
 }
 
+private open class BroadcastCoroutine<E>(
+    parentContext: CoroutineContext,
+    protected val _channel: BroadcastChannel<E>,
+    active: Boolean
+) : BroadcastCoroutineBase<E>(parentContext, _channel, active) {
+
+    @Suppress("MULTIPLE_DEFAULTS_INHERITED_FROM_SUPERTYPES_DEPRECATION_WARNING") // do not remove the MULTIPLE_DEFAULTS suppression: required in K2
+    @Deprecated(level = DeprecationLevel.HIDDEN, message = "Since 1.2.0, binary compatibility with versions <= 1.1.x")
+    final override fun cancel(cause: Throwable?): Boolean {
+        cancelInternal(cause ?: defaultCancellationException())
+        return true
+    }
+
+    @Suppress("MULTIPLE_DEFAULTS_INHERITED_FROM_SUPERTYPES_DEPRECATION_WARNING") // do not remove the MULTIPLE_DEFAULTS suppression: required in K2
+    final override fun cancel(cause: CancellationException?) {
+        cancelInternal(cause ?: defaultCancellationException())
+    }
+}
+
 private class LazyBroadcastCoroutine<E>(
     parentContext: CoroutineContext,
     channel: BroadcastChannel<E>,
     block: suspend ProducerScope<E>.() -> Unit
-) : BroadcastCoroutine<E>(parentContext, channel, active = false) {
+) : BroadcastCoroutineBase<E>(parentContext, channel, active = false) {
     private val continuation = block.createCoroutineUnintercepted(this, this)
 
     override fun openSubscription(): ReceiveChannel<E> {
@@ -119,5 +128,10 @@ private class LazyBroadcastCoroutine<E>(
 
     override fun onStart() {
         continuation.startCoroutineCancellable(this)
+    }
+
+    override fun cancel(cause: Throwable?): Boolean {
+        cancelInternal(cause ?: defaultCancellationException())
+        return true
     }
 }
