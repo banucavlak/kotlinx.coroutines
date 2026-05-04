@@ -7,12 +7,12 @@ package kotlinx.coroutines
  * All functions on this interface are **thread-safe** and can
  * be safely invoked from concurrent coroutines without external synchronization.
  *
- * **The `CompletableJob` interface is not stable for inheritance in 3rd party libraries**,
+ * **The `Completable` interface is not stable for inheritance in 3rd party libraries**,
  * as new methods might be added to this interface in the future, but is stable for use.
  */
 @OptIn(ExperimentalSubclassOptIn::class)
 @SubclassOptInRequired(InternalForInheritanceCoroutinesApi::class)
-public interface CompletableJob : Job {
+public interface Completable {
     /**
      * Completes this job. The result is `true` if this job was completed as a result of this invocation and
      * `false` otherwise (if it was already completed).
@@ -24,7 +24,21 @@ public interface CompletableJob : Job {
      * once all its children are [complete][isCompleted]. See [Job] for details.
      */
     public fun complete(): Boolean
+}
 
+/**
+ * A job that can be completed exceptionally using [completeExceptionally()] function.
+ * It is returned by [Job()][Job] and [SupervisorJob()][SupervisorJob] constructor functions.
+ *
+ * All functions on this interface are **thread-safe** and can
+ * be safely invoked from concurrent coroutines without external synchronization.
+ *
+ * **The `ExceptionallyCompletable` interface is not stable for inheritance in 3rd party libraries**,
+ * as new methods might be added to this interface in the future, but is stable for use.
+ */
+@OptIn(ExperimentalSubclassOptIn::class)
+@SubclassOptInRequired(InternalForInheritanceCoroutinesApi::class)
+public interface ExceptionallyCompletable {
     /**
      * Completes this job exceptionally with a given [exception]. The result is `true` if this job was
      * completed as a result of this invocation and `false` otherwise (if it was already completed).
@@ -42,3 +56,17 @@ public interface CompletableJob : Job {
      */
     public fun completeExceptionally(exception: Throwable): Boolean
 }
+
+/**
+ * A job that can be completed using [complete()] function and completed exceptionally using [completeExceptionally()] function.
+ * It is returned by [Job()][Job] and [SupervisorJob()][SupervisorJob] constructor functions.
+ *
+ * All functions on this interface are **thread-safe** and can
+ * be safely invoked from concurrent coroutines without external synchronization.
+ *
+ * **The `CompletableJob` interface is not stable for inheritance in 3rd party libraries**,
+ * as new methods might be added to this interface in the future, but is stable for use.
+ */
+@OptIn(ExperimentalSubclassOptIn::class)
+@SubclassOptInRequired(InternalForInheritanceCoroutinesApi::class)
+public interface CompletableJob : Job, Completable, ExceptionallyCompletable
