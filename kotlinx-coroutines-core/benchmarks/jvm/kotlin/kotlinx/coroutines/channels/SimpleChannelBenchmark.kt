@@ -10,7 +10,11 @@ import java.util.concurrent.*
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
 @State(Scope.Benchmark)
-open class SimpleChannelBenchmark {
+open class SimpleChannelBenchmark(
+    private val channelFactory: (suspend () -> Channel<Int>) = { CancellableChannel() },
+    private val reusableChannelFactory: (suspend () -> Channel<Int>) = { CancellableReusableChannel() },
+    private val nonCancellableChannelFactory: (suspend () -> Channel<Int>) = { NonCancellableChannel() }
+) {
 
     private val iterations = 10_000
 
@@ -19,7 +23,7 @@ open class SimpleChannelBenchmark {
 
     @Benchmark
     fun cancellable() = runBlocking {
-        val ch = CancellableChannel()
+        val ch = channelFactory()
         launch {
             repeat(iterations) { ch.send(it) }
         }
@@ -31,7 +35,7 @@ open class SimpleChannelBenchmark {
 
     @Benchmark
     fun cancellableReusable() = runBlocking {
-        val ch = CancellableReusableChannel()
+        val ch = reusableChannelFactory()
         launch {
             repeat(iterations) { ch.send(it) }
         }
@@ -43,7 +47,7 @@ open class SimpleChannelBenchmark {
 
     @Benchmark
     fun nonCancellable() = runBlocking {
-        val ch = NonCancellableChannel()
+        val ch = nonCancellableChannelFactory()
         launch {
             repeat(iterations) { ch.send(it) }
         }
