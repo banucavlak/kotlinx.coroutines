@@ -51,10 +51,31 @@ public fun <E> CoroutineScope.broadcast(
     return coroutine
 }
 
+private sealed class CoroutineExceptionHandler {
+    abstract fun handleException(cause: Throwable)
+
+    class CancellationExceptionHandler : CoroutineExceptionHandler() {
+        override fun handleException(cause: Throwable) {
+            if (cause is CancellationException) {
+                // Handle cancellation exception
+            } else {
+                // Handle other exceptions
+            }
+        }
+    }
+
+    class DefaultExceptionHandler : CoroutineExceptionHandler() {
+        override fun handleException(cause: Throwable) {
+            // Handle default exception
+        }
+    }
+}
+
 private open class BroadcastCoroutine<E>(
     parentContext: CoroutineContext,
     protected val _channel: BroadcastChannel<E>,
-    active: Boolean
+    active: Boolean,
+    private val exceptionHandler: CoroutineExceptionHandler
 ) : AbstractCoroutine<Unit>(parentContext, initParentJob = false, active = active),
     ProducerScope<E>, BroadcastChannel<E> by _channel {
 
@@ -83,6 +104,7 @@ private open class BroadcastCoroutine<E>(
         val exception = cause.toCancellationException()
         _channel.cancel(exception) // cancel the channel
         cancelCoroutine(exception) // cancel the job
+        exceptionHandler.handleException(cause)
     }
 
     override fun onCompleted(value: Unit) {
@@ -106,7 +128,7 @@ private class LazyBroadcastCoroutine<E>(
     parentContext: CoroutineContext,
     channel: BroadcastChannel<E>,
     block: suspend ProducerScope<E>.() -> Unit
-) : BroadcastCoroutine<E>(parentContext, channel, active = false) {
+) : BroadcastCoroutine<E>(parentContext, channel, active = false, CoroutineExceptionHandler.DefaultExceptionHandler()) {
     private val continuation = block.createCoroutineUnintercepted(this, this)
 
     override fun openSubscription(): ReceiveChannel<E> {
@@ -120,4 +142,12 @@ private class LazyBroadcastCoroutine<E>(
     override fun onStart() {
         continuation.startCoroutineCancellable(this)
     }
+}
+
+private class BroadcastCoroutineWithCancellationHandler<E>(
+    parentContext: CoroutineContext,
+    channel: BroadcastChannel<E>,
+    active: Boolean
+) : BroadcastCoroutine<E>(parentContext, channel, active, CoroutineExceptionHandler.CancellationExceptionHandler()) {
+    // No additional implementation needed
 }
