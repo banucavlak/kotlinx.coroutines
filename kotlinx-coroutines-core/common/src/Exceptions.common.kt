@@ -16,7 +16,7 @@ internal expect class JobCancellationException(
     message: String,
     cause: Throwable?,
     job: Job
-) : CancellationException {
+) : Exception {
     internal val job: Job
 }
 
