@@ -15,34 +15,47 @@ import java.util.concurrent.*
 @State(Scope.Benchmark)
 open class SemaphoreBenchmark {
     @Param
-    private var _1_dispatcher: SemaphoreBenchDispatcherCreator = SemaphoreBenchDispatcherCreator.DEFAULT
+    private var dispatcherCreator: DispatcherFactory = DispatcherFactory.DEFAULT
 
     @Param("0", "1000")
-    private var _2_coroutines: Int = 0
+    private var coroutines: Int = 0
 
     @Param("1", "2", "4", "8", "32", "128", "100000")
-    private var _3_maxPermits: Int = 0
+    private var maxPermits: Int = 0
 
     @Param("1", "2", "4", "8", "16") // local machine
 //    @Param("1", "2", "4", "8", "16", "32", "64", "128") // Server
-    private var _4_parallelism: Int = 0
+    private var parallelism: Int = 0
 
     private lateinit var dispatcher: CoroutineDispatcher
-    private var coroutines = 0
+    private var numCoroutines = 0
 
     @InternalCoroutinesApi
     @Setup
     fun setup() {
-        dispatcher = _1_dispatcher.create(_4_parallelism)
-        coroutines = if (_2_coroutines == 0) _4_parallelism else _2_coroutines
+        dispatcher = dispatcherCreator.create(parallelism)
+        numCoroutines = if (coroutines == 0) parallelism else coroutines
     }
 
     @Benchmark
     fun semaphore() = runBlocking {
-        val n = BATCH_SIZE / coroutines
-        val semaphore = Semaphore(_3_maxPermits)
-        val jobs = ArrayList<Job>(coroutines)
-        repeat(coroutines) {
+        val semaphoreTest = SemaphoreTest(numCoroutines, maxPermits)
+        semaphoreTest.runSemaphoreTest(dispatcher)
+    }
+
+    @Benchmark
+    fun channelAsSemaphore() = runBlocking {
+        val channelTest = ChannelTest(numCoroutines, maxPermits)
+        channelTest.runChannelTest(dispatcher)
+    }
+}
+
+class SemaphoreTest(private val numCoroutines: Int, private val maxPermits: Int) {
+    fun runSemaphoreTest(dispatcher: CoroutineDispatcher) = runBlocking {
+        val n = BATCH_SIZE / numCoroutines
+        val semaphore = Semaphore(maxPermits)
+        val jobs = ArrayList<Job>(numCoroutines)
+        repeat(numCoroutines) {
             jobs += GlobalScope.launch {
                 repeat(n) {
                     semaphore.withPermit {
@@ -54,13 +67,14 @@ open class SemaphoreBenchmark {
         }
         jobs.forEach { it.join() }
     }
+}
 
-    @Benchmark
-    fun channelAsSemaphore() = runBlocking {
-        val n = BATCH_SIZE / coroutines
-        val semaphore = Channel<Unit>(_3_maxPermits)
-        val jobs = ArrayList<Job>(coroutines)
-        repeat(coroutines) {
+class ChannelTest(private val numCoroutines: Int, private val maxPermits: Int) {
+    fun runChannelTest(dispatcher: CoroutineDispatcher) = runBlocking {
+        val n = BATCH_SIZE / numCoroutines
+        val semaphore = Channel<Unit>(maxPermits)
+        val jobs = ArrayList<Job>(numCoroutines)
+        repeat(numCoroutines) {
             jobs += GlobalScope.launch {
                 repeat(n) {
                     semaphore.send(Unit) // acquire
@@ -74,9 +88,28 @@ open class SemaphoreBenchmark {
     }
 }
 
-enum class SemaphoreBenchDispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism -> ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+enum class DispatcherType {
+    FORK_JOIN, DEFAULT
+}
+
+object DispatcherFactory {
+    val DEFAULT: DispatcherFactory = DispatcherFactory(DispatcherType.DEFAULT)
+    val FORK_JOIN: DispatcherFactory = DispatcherFactory(DispatcherType.FORK_JOIN)
+
+    private val dispatcherCreators = mapOf(
+        DispatcherType.FORK_JOIN to { parallelism: Int -> ForkJoinPool(parallelism).asCoroutineDispatcher() },
+        DispatcherType.DEFAULT to { parallelism: Int -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() }
+    )
+
+    private val type: DispatcherType
+
+    constructor(type: DispatcherType) {
+        this.type = type
+    }
+
+    fun create(parallelism: Int): CoroutineDispatcher {
+        return dispatcherCreators[type]!!(parallelism)
+    }
 }
 
 private const val WORK_INSIDE = 50
