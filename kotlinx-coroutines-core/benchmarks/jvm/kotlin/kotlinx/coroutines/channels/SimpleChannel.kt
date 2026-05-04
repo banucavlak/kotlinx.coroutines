@@ -4,7 +4,9 @@ import kotlinx.coroutines.*
 import kotlin.coroutines.*
 import kotlin.coroutines.intrinsics.*
 
-public abstract class SimpleChannel {
+public abstract class SimpleChannel(
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default
+) {
     companion object {
         const val NULL_SURROGATE: Int = -1
     }
@@ -51,41 +53,59 @@ public abstract class SimpleChannel {
     abstract suspend fun suspendSend(element: Int)
 }
 
-class NonCancellableChannel : SimpleChannel() {
-    override suspend fun suspendReceive(): Int = suspendCoroutineUninterceptedOrReturn {
-        consumer = it.intercepted()
-        COROUTINE_SUSPENDED
+class NonCancellableChannel(
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default
+) : SimpleChannel(dispatcher) {
+    override suspend fun suspendReceive(): Int = withContext(dispatcher) {
+        suspendCoroutineUninterceptedOrReturn {
+            consumer = it.intercepted()
+            COROUTINE_SUSPENDED
+        }
     }
 
-    override suspend fun suspendSend(element: Int) = suspendCoroutineUninterceptedOrReturn<Unit> {
-        enqueuedValue = element
-        producer = it.intercepted()
-        COROUTINE_SUSPENDED
-    }
-}
-
-class CancellableChannel : SimpleChannel() {
-    override suspend fun suspendReceive(): Int = suspendCancellableCoroutine {
-        consumer = it.intercepted()
-        COROUTINE_SUSPENDED
-    }
-
-    override suspend fun suspendSend(element: Int) = suspendCancellableCoroutine<Unit> {
-        enqueuedValue = element
-        producer = it.intercepted()
-        COROUTINE_SUSPENDED
+    override suspend fun suspendSend(element: Int) = withContext(dispatcher) {
+        suspendCoroutineUninterceptedOrReturn<Unit> {
+            enqueuedValue = element
+            producer = it.intercepted()
+            COROUTINE_SUSPENDED
+        }
     }
 }
 
-class CancellableReusableChannel : SimpleChannel() {
-    override suspend fun suspendReceive(): Int = suspendCancellableCoroutineReusable {
-        consumer = it.intercepted()
-        COROUTINE_SUSPENDED
+class CancellableChannel(
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default
+) : SimpleChannel(dispatcher) {
+    override suspend fun suspendReceive(): Int = withContext(dispatcher) {
+        suspendCancellableCoroutine {
+            consumer = it.intercepted()
+            COROUTINE_SUSPENDED
+        }
     }
 
-    override suspend fun suspendSend(element: Int) = suspendCancellableCoroutineReusable<Unit> {
-        enqueuedValue = element
-        producer = it.intercepted()
-        COROUTINE_SUSPENDED
+    override suspend fun suspendSend(element: Int) = withContext(dispatcher) {
+        suspendCancellableCoroutine<Unit> {
+            enqueuedValue = element
+            producer = it.intercepted()
+            COROUTINE_SUSPENDED
+        }
+    }
+}
+
+class CancellableReusableChannel(
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default
+) : SimpleChannel(dispatcher) {
+    override suspend fun suspendReceive(): Int = withContext(dispatcher) {
+        suspendCancellableCoroutineReusable {
+            consumer = it.intercepted()
+            COROUTINE_SUSPENDED
+        }
+    }
+
+    override suspend fun suspendSend(element: Int) = withContext(dispatcher) {
+        suspendCancellableCoroutineReusable<Unit> {
+            enqueuedValue = element
+            producer = it.intercepted()
+            COROUTINE_SUSPENDED
+        }
     }
 }
