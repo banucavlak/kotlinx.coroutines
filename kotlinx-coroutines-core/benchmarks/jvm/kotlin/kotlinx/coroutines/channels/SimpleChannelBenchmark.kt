@@ -17,21 +17,27 @@ open class SimpleChannelBenchmark {
     @Volatile
     private var sink: Int = 0
 
+    private val channelFactory = ChannelFactory()
+
     @Benchmark
     fun cancellable() = runBlocking {
-        val ch = CancellableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
-        }
-
-        launch {
-            repeat(iterations) { sink = ch.receive() }
-        }
+        val ch = channelFactory.createCancellableChannel()
+        launchChannels(ch)
     }
 
     @Benchmark
     fun cancellableReusable() = runBlocking {
-        val ch = CancellableReusableChannel()
+        val ch = channelFactory.createCancellableReusableChannel()
+        launchChannels(ch)
+    }
+
+    @Benchmark
+    fun nonCancellable() = runBlocking {
+        val ch = channelFactory.createNonCancellableChannel()
+        launchChannels(ch)
+    }
+
+    private fun launchChannels(ch: Channel<Int>) = runBlocking {
         launch {
             repeat(iterations) { ch.send(it) }
         }
@@ -40,18 +46,10 @@ open class SimpleChannelBenchmark {
             repeat(iterations) { sink = ch.receive() }
         }
     }
+}
 
-    @Benchmark
-    fun nonCancellable() = runBlocking {
-        val ch = NonCancellableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
-        }
-
-        launch {
-            repeat(iterations) {
-                sink = ch.receive()
-            }
-        }
-    }
+class ChannelFactory {
+    fun createCancellableChannel(): Channel<Int> = CancellableChannel()
+    fun createCancellableReusableChannel(): Channel<Int> = CancellableReusableChannel()
+    fun createNonCancellableChannel(): Channel<Int> = NonCancellableChannel()
 }
