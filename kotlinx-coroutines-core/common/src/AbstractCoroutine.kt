@@ -39,6 +39,9 @@ public abstract class AbstractCoroutine<in T>(
     active: Boolean
 ) : JobSupport(active), Job, Continuation<T>, CoroutineScope {
 
+    private val coroutineManager = CoroutineManager(this)
+    private val exceptionHandler = CoroutineExceptionHandler(this)
+
     init {
         /*
          * Setup parent-child relationship between the parent in the context and the current coroutine.
@@ -86,19 +89,14 @@ public abstract class AbstractCoroutine<in T>(
 
     @Suppress("UNCHECKED_CAST")
     protected final override fun onCompletionInternal(state: Any?) {
-        if (state is CompletedExceptionally)
-            onCancelled(state.cause, state.handled)
-        else
-            onCompleted(state as T)
+        coroutineManager.onCompletionInternal(state)
     }
 
     /**
      * Completes execution of this with coroutine with the specified result.
      */
     public final override fun resumeWith(result: Result<T>) {
-        val state = makeCompletingOnce(result.toState())
-        if (state === COMPLETING_WAITING_CHILDREN) return
-        afterResume(state)
+        coroutineManager.resumeWith(result)
     }
 
     /**
@@ -110,10 +108,10 @@ public abstract class AbstractCoroutine<in T>(
      * - `afterCompletion` calls when the corresponding `Job` changed its state (i.e. got cancelled)
      * - [AbstractCoroutine.resumeWith] was invoked
      */
-    protected open fun afterResume(state: Any?): Unit = afterCompletion(state)
+    protected open fun afterResume(state: Any?): Unit = coroutineManager.afterResume(state)
 
     internal final override fun handleOnCompletionException(exception: Throwable) {
-        handleCoroutineException(context, exception)
+        exceptionHandler.handleOnCompletionException(exception)
     }
 
     internal override fun nameString(): String {
@@ -132,5 +130,30 @@ public abstract class AbstractCoroutine<in T>(
      */
     public fun <R> start(start: CoroutineStart, receiver: R, block: suspend R.() -> T) {
         start(block, receiver, this)
+    }
+}
+
+internal class CoroutineManager(private val coroutine: AbstractCoroutine<*>) {
+    fun onCompletionInternal(state: Any?) {
+        if (state is CompletedExceptionally)
+            coroutine.onCancelled(state.cause, state.handled)
+        else
+            coroutine.onCompleted(state as Any)
+    }
+
+    fun resumeWith(result: Result<*>) {
+        val state = makeCompletingOnce(result.toState())
+        if (state === COMPLETING_WAITING_CHILDREN) return
+        afterResume(state)
+    }
+
+    fun afterResume(state: Any?) {
+        coroutine.afterResume(state)
+    }
+}
+
+internal class CoroutineExceptionHandler(private val coroutine: AbstractCoroutine<*>) {
+    fun handleOnCompletionException(exception: Throwable) {
+        handleCoroutineException(coroutine.context, exception)
     }
 }
