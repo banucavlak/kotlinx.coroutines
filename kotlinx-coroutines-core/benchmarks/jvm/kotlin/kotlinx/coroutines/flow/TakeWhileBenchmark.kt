@@ -28,35 +28,54 @@ open class TakeWhileBenchmark {
 
     @Benchmark
     fun takeWhileDirect() = runBlocking<Int> {
-        (0L..Long.MAX_VALUE).asFlow().takeWhileDirect { it < size }.consume()
+        (0L..Long.MAX_VALUE).asFlow().takeWhile(TakeWhileDirectStrategy { it < size }).consume()
     }
 
     @Benchmark
     fun takeWhileViaCollectWhile() = runBlocking<Int> {
-        (0L..Long.MAX_VALUE).asFlow().takeWhileViaCollectWhile { it < size }.consume()
+        (0L..Long.MAX_VALUE).asFlow().takeWhile(TakeWhileViaCollectWhileStrategy { it < size }).consume()
     }
 
-    // Direct implementation by checking predicate and throwing AbortFlowException
-    private fun <T> Flow<T>.takeWhileDirect(predicate: suspend (T) -> Boolean): Flow<T> = unsafeFlow {
-        try {
-            collect { value ->
-                if (predicate(value)) emit(value)
-                else throw AbortFlowException(this)
+    private suspend inline fun <T> Flow<T>.takeWhile(strategy: TakeWhileStrategy<T>): Flow<T> = strategy.takeWhile(this)
+
+    sealed interface TakeWhileStrategy<T> {
+        suspend fun takeWhile(flow: Flow<T>): Flow<T>
+    }
+
+    private class TakeWhileDirectStrategy<T> : TakeWhileStrategy<T> {
+        private val predicate: suspend (T) -> Boolean
+
+        constructor(predicate: suspend (T) -> Boolean) {
+            this.predicate = predicate
+        }
+
+        override suspend fun takeWhile(flow: Flow<T>): Flow<T> = flow.unsafeFlow {
+            try {
+                flow.collect { value ->
+                    if (predicate(value)) emit(value)
+                    else throw AbortFlowException(this)
+                }
+            } catch (e: AbortFlowException) {
+                e.checkOwnership(owner = this)
             }
-        } catch (e: AbortFlowException) {
-            e.checkOwnership(owner = this)
         }
     }
 
-    // Essentially the same code, but reusing the logic via collectWhile function
-    private fun <T> Flow<T>.takeWhileViaCollectWhile(predicate: suspend (T) -> Boolean): Flow<T> = unsafeFlow {
-        // This return is needed to work around a bug in JS BE: KT-39227
-        return@unsafeFlow collectWhile { value ->
-            if (predicate(value)) {
-                emit(value)
-                true
-            } else {
-                false
+    private class TakeWhileViaCollectWhileStrategy<T> : TakeWhileStrategy<T> {
+        private val predicate: suspend (T) -> Boolean
+
+        constructor(predicate: suspend (T) -> Boolean) {
+            this.predicate = predicate
+        }
+
+        override suspend fun takeWhile(flow: Flow<T>): Flow<T> = flow.unsafeFlow {
+            return@unsafeFlow flow.collectWhile { value ->
+                if (predicate(value)) {
+                    emit(value)
+                    true
+                } else {
+                    false
+                }
             }
         }
     }
