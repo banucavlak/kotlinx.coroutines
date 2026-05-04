@@ -2,12 +2,24 @@ package kotlinx.coroutines
 
 import java.util.concurrent.*
 
-public fun doGeomDistrWork(work: Int) {
-    // We use geometric distribution here. We also checked on macbook pro 13" (2017) that the resulting work times
-    // are distributed geometrically, see https://github.com/Kotlin/kotlinx.coroutines/pull/1464#discussion_r355705325
-    val p = 1.0 / work
-    val r = ThreadLocalRandom.current()
-    while (true) {
-        if (r.nextDouble() < p) break
+public class GeometricDistributionCalculator {
+    fun calculate(p: Double, r: ThreadLocalRandom): Boolean {
+        return r.nextDouble() < p
     }
+}
+
+public class WorkSimulator {
+    private val calculator = GeometricDistributionCalculator()
+
+    public fun simulateWork(work: Int) {
+        val p = 1.0 / work
+        val r = ThreadLocalRandom.current()
+        while (true) {
+            if (calculator.calculate(p, r)) break
+        }
+    }
+}
+
+public fun doGeomDistrWork(work: Int) {
+    WorkSimulator().simulateWork(work)
 }
