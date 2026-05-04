@@ -13,20 +13,20 @@ import java.util.concurrent.*
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
 @State(Scope.Benchmark)
-open class SemaphoreBenchmark {
+open class SemaphoreBenchmark(
+    private val coroutineScope: CoroutineScope,
+    private val coroutineBuilder: suspend CoroutineScope.() -> Unit,
+    private val dispatcherFactory: (Int) -> CoroutineDispatcher,
     @Param
-    private var _1_dispatcher: SemaphoreBenchDispatcherCreator = SemaphoreBenchDispatcherCreator.DEFAULT
-
+    private var _1_dispatcher: SemaphoreBenchDispatcherCreator = SemaphoreBenchDispatcherCreator.DEFAULT,
     @Param("0", "1000")
-    private var _2_coroutines: Int = 0
-
+    private var _2_coroutines: Int = 0,
     @Param("1", "2", "4", "8", "32", "128", "100000")
-    private var _3_maxPermits: Int = 0
-
+    private var _3_maxPermits: Int = 0,
     @Param("1", "2", "4", "8", "16") // local machine
 //    @Param("1", "2", "4", "8", "16", "32", "64", "128") // Server
     private var _4_parallelism: Int = 0
-
+) {
     private lateinit var dispatcher: CoroutineDispatcher
     private var coroutines = 0
 
@@ -38,45 +38,69 @@ open class SemaphoreBenchmark {
     }
 
     @Benchmark
-    fun semaphore() = runBlocking {
-        val n = BATCH_SIZE / coroutines
-        val semaphore = Semaphore(_3_maxPermits)
-        val jobs = ArrayList<Job>(coroutines)
-        repeat(coroutines) {
-            jobs += GlobalScope.launch {
-                repeat(n) {
-                    semaphore.withPermit {
-                        doGeomDistrWork(WORK_INSIDE)
+    fun semaphore() {
+        coroutineScope.coroutineBuilder {
+            val n = BATCH_SIZE / coroutines
+            val semaphore = Semaphore(_3_maxPermits)
+            val jobs = ArrayList<Job>(coroutines)
+            repeat(coroutines) {
+                jobs += launch(dispatcher) {
+                    repeat(n) {
+                        semaphore.withPermit {
+                            doGeomDistrWork(WORK_INSIDE)
+                        }
+                        doGeomDistrWork(WORK_OUTSIDE)
                     }
-                    doGeomDistrWork(WORK_OUTSIDE)
                 }
             }
+            jobs.forEach { it.join() }
         }
-        jobs.forEach { it.join() }
     }
 
     @Benchmark
-    fun channelAsSemaphore() = runBlocking {
-        val n = BATCH_SIZE / coroutines
-        val semaphore = Channel<Unit>(_3_maxPermits)
-        val jobs = ArrayList<Job>(coroutines)
-        repeat(coroutines) {
-            jobs += GlobalScope.launch {
-                repeat(n) {
-                    semaphore.send(Unit) // acquire
-                    doGeomDistrWork(WORK_INSIDE)
-                    semaphore.receive() // release
-                    doGeomDistrWork(WORK_OUTSIDE)
+    fun channelAsSemaphore() {
+        coroutineScope.coroutineBuilder {
+            val n = BATCH_SIZE / coroutines
+            val semaphore = Channel<Unit>(_3_maxPermits)
+            val jobs = ArrayList<Job>(coroutines)
+            repeat(coroutines) {
+                jobs += launch(dispatcher) {
+                    repeat(n) {
+                        semaphore.send(Unit) // acquire
+                        doGeomDistrWork(WORK_INSIDE)
+                        semaphore.receive() // release
+                        doGeomDistrWork(WORK_OUTSIDE)
+                    }
                 }
             }
+            jobs.forEach { it.join() }
         }
-        jobs.forEach { it.join() }
     }
 }
 
-enum class SemaphoreBenchDispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism -> ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+interface CoroutineBuilder {
+    suspend fun CoroutineScope.build()
+}
+
+interface DispatcherFactory {
+    fun create(parallelism: Int): CoroutineDispatcher
+}
+
+enum class SemaphoreBenchDispatcherCreator(private val factory: DispatcherFactory) {
+    FORK_JOIN(object : DispatcherFactory {
+        override fun create(parallelism: Int): CoroutineDispatcher {
+            return ForkJoinPool(parallelism).asCoroutineDispatcher()
+        }
+    }),
+    DEFAULT(object : DispatcherFactory {
+        override fun create(parallelism: Int): CoroutineDispatcher {
+            return CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher()
+        }
+    });
+
+    fun create(parallelism: Int): CoroutineDispatcher {
+        return factory.create(parallelism)
+    }
 }
 
 private const val WORK_INSIDE = 50
