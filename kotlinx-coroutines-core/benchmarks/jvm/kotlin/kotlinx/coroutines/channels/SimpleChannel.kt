@@ -4,7 +4,15 @@ import kotlinx.coroutines.*
 import kotlin.coroutines.*
 import kotlin.coroutines.intrinsics.*
 
-public abstract class SimpleChannel {
+public interface SendChannel {
+    suspend fun send(element: Int)
+}
+
+public interface ReceiveChannel {
+    suspend fun receive(): Int
+}
+
+public abstract class AbstractSendChannel : SendChannel {
     companion object {
         const val NULL_SURROGATE: Int = -1
     }
@@ -13,10 +21,8 @@ public abstract class SimpleChannel {
     protected var producer: Continuation<Unit>? = null
     @JvmField
     protected var enqueuedValue: Int = NULL_SURROGATE
-    @JvmField
-    protected var consumer: Continuation<Int>? = null
 
-    suspend fun send(element: Int) {
+    override suspend fun send(element: Int) {
         require(element != NULL_SURROGATE)
         if (offer(element)) {
             return
@@ -25,17 +31,27 @@ public abstract class SimpleChannel {
         return suspendSend(element)
     }
 
-    private fun offer(element: Int): Boolean {
-        if (consumer == null) {
-            return false
-        }
-
-        consumer!!.resume(element)
-        consumer = null
-        return true
+    protected fun offer(element: Int): Boolean {
+        // This method should be overridden in the concrete classes
+        return false
     }
 
-    suspend fun receive(): Int {
+    abstract suspend fun suspendSend(element: Int)
+}
+
+public abstract class AbstractReceiveChannel : ReceiveChannel {
+    companion object {
+        const val NULL_SURROGATE: Int = -1
+    }
+
+    @JvmField
+    protected var consumer: Continuation<Int>? = null
+    @JvmField
+    protected var enqueuedValue: Int = NULL_SURROGATE
+    @JvmField
+    protected var producer: Continuation<Unit>? = null
+
+    override suspend fun receive(): Int {
         // Cached value
         if (enqueuedValue != NULL_SURROGATE) {
             val result = enqueuedValue
@@ -48,10 +64,19 @@ public abstract class SimpleChannel {
     }
 
     abstract suspend fun suspendReceive(): Int
-    abstract suspend fun suspendSend(element: Int)
 }
 
-class NonCancellableChannel : SimpleChannel() {
+public abstract class AbstractSimpleChannel : AbstractSendChannel(), AbstractReceiveChannel() {
+    override suspend fun send(element: Int) {
+        super.send(element)
+    }
+
+    override suspend fun receive(): Int {
+        return super.receive()
+    }
+}
+
+class NonCancellableChannel : AbstractSimpleChannel() {
     override suspend fun suspendReceive(): Int = suspendCoroutineUninterceptedOrReturn {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -62,9 +87,19 @@ class NonCancellableChannel : SimpleChannel() {
         producer = it.intercepted()
         COROUTINE_SUSPENDED
     }
+
+    override fun offer(element: Int): Boolean {
+        if (consumer == null) {
+            return false
+        }
+
+        consumer!!.resume(element)
+        consumer = null
+        return true
+    }
 }
 
-class CancellableChannel : SimpleChannel() {
+class CancellableChannel : AbstractSimpleChannel() {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutine {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -75,9 +110,19 @@ class CancellableChannel : SimpleChannel() {
         producer = it.intercepted()
         COROUTINE_SUSPENDED
     }
+
+    override fun offer(element: Int): Boolean {
+        if (consumer == null) {
+            return false
+        }
+
+        consumer!!.resume(element)
+        consumer = null
+        return true
+    }
 }
 
-class CancellableReusableChannel : SimpleChannel() {
+class CancellableReusableChannel : AbstractSimpleChannel() {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutineReusable {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -87,5 +132,15 @@ class CancellableReusableChannel : SimpleChannel() {
         enqueuedValue = element
         producer = it.intercepted()
         COROUTINE_SUSPENDED
+    }
+
+    override fun offer(element: Int): Boolean {
+        if (consumer == null) {
+            return false
+        }
+
+        consumer!!.resume(element)
+        consumer = null
+        return true
     }
 }
