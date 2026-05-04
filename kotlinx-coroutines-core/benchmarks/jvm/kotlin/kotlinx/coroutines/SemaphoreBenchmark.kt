@@ -39,8 +39,21 @@ open class SemaphoreBenchmark {
 
     @Benchmark
     fun semaphore() = runBlocking {
+        val semaphoreTest = SemaphoreTest(coroutines, _3_maxPermits)
+        semaphoreTest.run(dispatcher)
+    }
+
+    @Benchmark
+    fun channelAsSemaphore() = runBlocking {
+        val channelTest = ChannelTest(coroutines, _3_maxPermits)
+        channelTest.run(dispatcher)
+    }
+}
+
+class SemaphoreTest(private val coroutines: Int, private val maxPermits: Int) {
+    fun run(dispatcher: CoroutineDispatcher) = runBlocking {
         val n = BATCH_SIZE / coroutines
-        val semaphore = Semaphore(_3_maxPermits)
+        val semaphore = Semaphore(maxPermits)
         val jobs = ArrayList<Job>(coroutines)
         repeat(coroutines) {
             jobs += GlobalScope.launch {
@@ -54,11 +67,12 @@ open class SemaphoreBenchmark {
         }
         jobs.forEach { it.join() }
     }
+}
 
-    @Benchmark
-    fun channelAsSemaphore() = runBlocking {
+class ChannelTest(private val coroutines: Int, private val maxPermits: Int) {
+    fun run(dispatcher: CoroutineDispatcher) = runBlocking {
         val n = BATCH_SIZE / coroutines
-        val semaphore = Channel<Unit>(_3_maxPermits)
+        val semaphore = Channel<Unit>(maxPermits)
         val jobs = ArrayList<Job>(coroutines)
         repeat(coroutines) {
             jobs += GlobalScope.launch {
@@ -77,6 +91,11 @@ open class SemaphoreBenchmark {
 enum class SemaphoreBenchDispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
     FORK_JOIN({ parallelism -> ForkJoinPool(parallelism).asCoroutineDispatcher() }),
     DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+}
+
+object DispatcherConstants {
+    const val DEFAULT_DISPATCHER = SemaphoreBenchDispatcherCreator.DEFAULT
+    const val FORK_JOIN_DISPATCHER = SemaphoreBenchDispatcherCreator.FORK_JOIN
 }
 
 private const val WORK_INSIDE = 50
