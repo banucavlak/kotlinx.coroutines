@@ -10,12 +10,11 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.Phaser
 import java.util.concurrent.TimeUnit
 
-
 /**
  * Benchmark to measure channel algorithm performance in terms of average time per `send-receive` pair;
  * actually, it measures the time for a batch of such operations separated into the specified number of consumers/producers.
- * It uses different channels (rendezvous, buffered, unlimited; see [ChannelCreator]) and different dispatchers
- * (see [DispatcherCreator]). If the [_3_withSelect] property is set, it invokes `send` and
+ * It uses different channels (rendezvous, buffered, unlimited; see [ChannelStrategy]) and different dispatchers
+ * (see [DispatcherStrategy]). If the [_3_withSelect] property is set, it invokes `send` and
  * `receive` via [select], waiting on a local dummy channel simultaneously, simulating a "cancellation" channel.
  *
  * Please, be patient, this benchmark takes quite a lot of time to complete.
@@ -28,10 +27,10 @@ import java.util.concurrent.TimeUnit
 @State(Scope.Benchmark)
 open class ChannelProducerConsumerBenchmark {
     @Param
-    private var _0_dispatcher: DispatcherCreator = DispatcherCreator.DEFAULT
+    private var _0_dispatcher: DispatcherStrategy = DefaultDispatcherStrategy()
 
     @Param
-    private var _1_channel: ChannelCreator = ChannelCreator.RENDEZVOUS
+    private var _1_channel: ChannelStrategy = RendezvousChannelStrategy()
 
     @Param("0", "1000")
     private var _2_coroutines: Int = 0
@@ -131,18 +130,42 @@ open class ChannelProducerConsumerBenchmark {
     }
 }
 
-enum class DispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism ->  ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+interface DispatcherStrategy {
+    fun create(parallelism: Int): CoroutineDispatcher
 }
 
-enum class ChannelCreator(private val capacity: Int) {
-    RENDEZVOUS(Channel.RENDEZVOUS),
-    BUFFERED_16(16),
-    BUFFERED_64(64),
-    BUFFERED_UNLIMITED(Channel.UNLIMITED);
+class DefaultDispatcherStrategy : DispatcherStrategy {
+    override fun create(parallelism: Int): CoroutineDispatcher {
+        return CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher()
+    }
+}
 
-    fun create(): Channel<Int> = Channel(capacity)
+class ForkJoinDispatcherStrategy : DispatcherStrategy {
+    override fun create(parallelism: Int): CoroutineDispatcher {
+        return ForkJoinPool(parallelism).asCoroutineDispatcher()
+    }
+}
+
+interface ChannelStrategy {
+    fun create(): Channel<Int>
+}
+
+class RendezvousChannelStrategy : ChannelStrategy {
+    override fun create(): Channel<Int> {
+        return Channel(Channel.RENDEZVOUS)
+    }
+}
+
+class BufferedChannelStrategy(private val capacity: Int) : ChannelStrategy {
+    override fun create(): Channel<Int> {
+        return Channel(capacity)
+    }
+}
+
+class UnlimitedChannelStrategy : ChannelStrategy {
+    override fun create(): Channel<Int> {
+        return Channel(Channel.UNLIMITED)
+    }
 }
 
 private fun doWork(workSize: Int): Unit = doGeomDistrWork(workSize)
