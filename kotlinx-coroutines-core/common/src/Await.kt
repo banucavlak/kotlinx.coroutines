@@ -61,60 +61,71 @@ private class AwaitAll<T>(private val deferreds: Array<out Deferred<T>>) {
     private val notCompletedCount = atomic(deferreds.size)
 
     suspend fun await(): List<T> = suspendCancellableCoroutine { cont ->
-        // Intricate dance here
-        // Step 1: Create nodes and install them as completion handlers, they may fire!
         val nodes = Array(deferreds.size) { i ->
             val deferred = deferreds[i]
             deferred.start() // To properly await lazily started deferreds
-            AwaitAllNode(cont).apply {
-                handle = deferred.invokeOnCompletion(handler = this)
-            }
+            AwaitAllNode(cont, deferred)
         }
         val disposer = DisposeHandlersOnCancel(nodes)
-        // Step 2: Set disposer to each node
         nodes.forEach { it.disposer = disposer }
-        // Here we know that if any code the nodes complete, it will dispose the rest
-        // Step 3: Now we can check if continuation is complete
         if (cont.isCompleted) {
-            // it is already complete while handlers were being installed -- dispose them all
             disposer.disposeAll()
         } else {
             cont.invokeOnCancellation(handler = disposer)
         }
     }
+}
 
-    private inner class DisposeHandlersOnCancel(private val nodes: Array<AwaitAllNode>) : CancelHandler {
-        fun disposeAll() {
-            nodes.forEach { it.handle.dispose() }
+private class AwaitAllNode<T>(
+    private val continuation: CancellableContinuation<List<T>>,
+    private val deferred: Deferred<T>
+) : JobNode() {
+    lateinit var handle: DisposableHandle
+    private val _disposer = atomic<DisposeHandlersOnCancel?>(null)
+    var disposer: DisposeHandlersOnCancel?
+        get() = _disposer.value
+        set(value) { _disposer.value = value }
+
+    override val onCancelling get() = false
+
+    override fun invoke(cause: Throwable?) {
+        if (cause != null) {
+            val token = continuation.tryResumeWithException(cause)
+            if (token != null) {
+                continuation.completeResume(token)
+                disposer?.disposeAll()
+            }
+        } else {
+            val result = deferred.getCompleted()
+            continuation.resume(result)
         }
+    }
+}
 
-        override fun invoke(cause: Throwable?) { disposeAll() }
-        override fun toString(): String = "DisposeHandlersOnCancel[$nodes]"
+private class DisposeHandlersOnCancel(private val nodes: Array<AwaitAllNode<*>>) : CancelHandler {
+    fun disposeAll() {
+        nodes.forEach { it.handle.dispose() }
     }
 
-    private inner class AwaitAllNode(private val continuation: CancellableContinuation<List<T>>) : JobNode() {
-        lateinit var handle: DisposableHandle
+    override fun invoke(cause: Throwable?) { disposeAll() }
+    override fun toString(): String = "DisposeHandlersOnCancel[$nodes]"
+}
 
-        private val _disposer = atomic<DisposeHandlersOnCancel?>(null)
-        var disposer: DisposeHandlersOnCancel?
-            get() = _disposer.value
-            set(value) { _disposer.value = value }
-
-        override val onCancelling get() = false
-        
-        override fun invoke(cause: Throwable?) {
-            if (cause != null) {
-                val token = continuation.tryResumeWithException(cause)
-                if (token != null) {
-                    continuation.completeResume(token)
-                    // volatile read of disposer AFTER continuation is complete
-                    // and if disposer was already set (all handlers where already installed, then dispose them all)
-                    disposer?.disposeAll()
-                }
-            } else if (notCompletedCount.decrementAndGet() == 0) {
-                continuation.resume(deferreds.map { it.getCompleted() })
-                // Note that all deferreds are complete here, so we don't need to dispose their nodes
+private class DeferredCompletionHandler<T>(
+    private val continuation: CancellableContinuation<List<T>>,
+    private val deferred: Deferred<T>,
+    private val notCompletedCount: AtomicInt,
+    private val disposer: DisposeHandlersOnCancel
+) : CompletionHandler {
+    override fun invoke(cause: Throwable?) {
+        if (cause != null) {
+            val token = continuation.tryResumeWithException(cause)
+            if (token != null) {
+                continuation.completeResume(token)
+                disposer.disposeAll()
             }
+        } else if (notCompletedCount.decrementAndGet() == 0) {
+            continuation.resume(deferred.getCompleted())
         }
     }
 }
