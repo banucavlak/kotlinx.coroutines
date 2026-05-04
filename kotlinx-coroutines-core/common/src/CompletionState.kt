@@ -18,10 +18,10 @@ internal fun <T> recoverResult(state: Any?, uCont: Continuation<T>): Result<T> =
         Result.success(state as T)
 
 /**
- * Class for an internal state of a job that was cancelled (completed exceptionally).
+ * Class for an internal state of a job that was completed exceptionally.
  *
- * @param cause the exceptional completion cause. It's either original exceptional cause
- *        or artificial [CancellationException] if no cause was provided
+ * @param cause the exceptional completion cause
+ * @param handled whether the exception was handled
  */
 internal open class CompletedExceptionally(
     @JvmField val cause: Throwable,
@@ -36,15 +36,15 @@ internal open class CompletedExceptionally(
 /**
  * A specific subclass of [CompletedExceptionally] for cancelled [CancellableContinuationImpl].
  *
- * @param continuation the continuation that was cancelled.
- * @param cause the exceptional completion cause. If `cause` is null, then a [CancellationException]
- *        if created on first access to [cause] property.
+ * @param continuation the continuation that was cancelled
+ * @param cause the exceptional completion cause
+ * @param handled whether the exception was handled
  */
 internal class CancelledContinuation(
     continuation: Continuation<*>,
-    cause: Throwable?,
+    cause: Throwable,
     handled: Boolean
-) : CompletedExceptionally(cause ?: CancellationException("Continuation $continuation was cancelled normally"), handled) {
+) : CompletedExceptionally(cause, handled) {
     private val _resumed = atomic(false)
     fun makeResumed(): Boolean = _resumed.compareAndSet(false, true)
 }
