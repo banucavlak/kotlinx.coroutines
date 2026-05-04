@@ -15,7 +15,7 @@ import java.util.concurrent.*
 @State(Scope.Benchmark)
 open class SemaphoreBenchmark {
     @Param
-    private var _1_dispatcher: SemaphoreBenchDispatcherCreator = SemaphoreBenchDispatcherCreator.DEFAULT
+    private var _1_dispatcher: DispatcherCreator = DispatcherCreator.FORK_JOIN
 
     @Param("0", "1000")
     private var _2_coroutines: Int = 0
@@ -74,9 +74,42 @@ open class SemaphoreBenchmark {
     }
 }
 
-enum class SemaphoreBenchDispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism -> ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+interface DispatcherCreator {
+    fun create(parallelism: Int): CoroutineDispatcher
+
+    companion object {
+        val registry: MutableMap<String, DispatcherCreator> = mutableMapOf()
+
+        fun register(name: String, creator: DispatcherCreator) {
+            registry[name] = creator
+        }
+
+        fun get(name: String): DispatcherCreator? {
+            return registry[name]
+        }
+    }
+}
+
+object ForkJoinDispatcherCreator : DispatcherCreator {
+    override fun create(parallelism: Int): CoroutineDispatcher {
+        return ForkJoinPool(parallelism).asCoroutineDispatcher()
+    }
+}
+
+object CoroutineSchedulerDispatcherCreator : DispatcherCreator {
+    override fun create(parallelism: Int): CoroutineDispatcher {
+        return CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher()
+    }
+}
+
+object DispatcherCreator {
+    val FORK_JOIN: DispatcherCreator = ForkJoinDispatcherCreator
+    val DEFAULT: DispatcherCreator = CoroutineSchedulerDispatcherCreator
+}
+
+init {
+    DispatcherCreator.registry["FORK_JOIN"] = ForkJoinDispatcherCreator
+    DispatcherCreator.registry["DEFAULT"] = CoroutineSchedulerDispatcherCreator
 }
 
 private const val WORK_INSIDE = 50
