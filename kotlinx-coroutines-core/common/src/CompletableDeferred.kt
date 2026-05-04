@@ -61,61 +61,23 @@ public fun <T> CompletableDeferred<T>.completeWith(result: Result<T>): Boolean =
  * It is optionally a child of a [parent] job.
  */
 @Suppress("FunctionName")
-public fun <T> CompletableDeferred(parent: Job? = null): CompletableDeferred<T> = CompletableDeferredImpl(parent)
+public fun <T> CompletableDeferred(
+    parent: Job? = null,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    jobSupportFactory: JobSupportFactory = JobSupportFactory.Default,
+): CompletableDeferred<T> = CompletableDeferredImpl(parent, dispatcher, jobSupportFactory)
 
 /**
  * Creates an already _completed_ [CompletableDeferred] with a given [value].
  */
 @Suppress("FunctionName")
-public fun <T> CompletableDeferred(value: T): CompletableDeferred<T> = CompletableDeferredImpl<T>(null).apply { complete(value) }
+public fun <T> CompletableDeferred(
+    value: T,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    jobSupportFactory: JobSupportFactory = JobSupportFactory.Default,
+): CompletableDeferred<T> = CompletableDeferredImpl<T>(null, dispatcher, jobSupportFactory).apply { complete(value) }
 
 /**
  * Creates a view of this [CompletableDeferred] as a [Deferred], which prevents downcasting to a completable version.
  *
- * ```
- * class MyClass(val scope: CoroutineScope) {
- *     // can be completed
- *     private val actualDeferred: CompletableDeferred<String> = CompletableDeferred()
  *
- *     // can not be completed from outside
- *     public val operationCompleted: Deferred<String> = actualDeferred.asDeferred()
- *
- *     fun startOperation() = scope.launch {
- *         // do some work
- *         delay(2.seconds)
- *         actualDeferred.complete("Done")
- *     }
- * }
- *
- * // (myClass.operationCompleted as CompletableDeferred<*>) will fail
- * ```
- */
-@ExperimentalCoroutinesApi
-public fun <T> CompletableDeferred<T>.asDeferred(): Deferred<T> = ReadonlyDeferred(this)
-
-@OptIn(InternalForInheritanceCoroutinesApi::class)
-private class ReadonlyDeferred<T>(
-    val deferred: CompletableDeferred<T>,
-) : Deferred<T> by deferred {
-    override fun toString(): String = "ReadonlyDeferred($deferred)"
-}
-
-/**
- * Concrete implementation of [CompletableDeferred].
- */
-@OptIn(InternalForInheritanceCoroutinesApi::class)
-@Suppress("UNCHECKED_CAST")
-private class CompletableDeferredImpl<T>(
-    parent: Job?
-) : JobSupport(true), CompletableDeferred<T> {
-    init { initParentJob(parent) }
-    override val onCancelComplete get() = true
-    override fun getCompleted(): T = getCompletedInternal() as T
-    override suspend fun await(): T = awaitInternal() as T
-    override val onAwait: SelectClause1<T> get() = onAwaitInternal as SelectClause1<T>
-
-    override fun complete(value: T): Boolean =
-        makeCompleting(value)
-    override fun completeExceptionally(exception: Throwable): Boolean =
-        makeCompleting(CompletedExceptionally(exception))
-}
