@@ -51,7 +51,12 @@ public abstract class SimpleChannel {
     abstract suspend fun suspendSend(element: Int)
 }
 
-class NonCancellableChannel : SimpleChannel() {
+interface NonCancellableChannelOperations {
+    suspend fun suspendReceive(): Int
+    suspend fun suspendSend(element: Int)
+}
+
+class NonCancellableChannel : SimpleChannel(), NonCancellableChannelOperations {
     override suspend fun suspendReceive(): Int = suspendCoroutineUninterceptedOrReturn {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -64,7 +69,12 @@ class NonCancellableChannel : SimpleChannel() {
     }
 }
 
-class CancellableChannel : SimpleChannel() {
+interface CancellableChannelOperations {
+    suspend fun suspendReceive(): Int
+    suspend fun suspendSend(element: Int)
+}
+
+abstract class AbstractCancellableChannel : SimpleChannel(), CancellableChannelOperations {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutine {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -77,7 +87,14 @@ class CancellableChannel : SimpleChannel() {
     }
 }
 
-class CancellableReusableChannel : SimpleChannel() {
+class CancellableChannel : AbstractCancellableChannel()
+
+interface ReusableChannelOperations {
+    suspend fun suspendReceive(): Int
+    suspend fun suspendSend(element: Int)
+}
+
+abstract class AbstractReusableCancellableChannel : AbstractCancellableChannel(), ReusableChannelOperations {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutineReusable {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -89,3 +106,5 @@ class CancellableReusableChannel : SimpleChannel() {
         COROUTINE_SUSPENDED
     }
 }
+
+class CancellableReusableChannel : AbstractReusableCancellableChannel()
