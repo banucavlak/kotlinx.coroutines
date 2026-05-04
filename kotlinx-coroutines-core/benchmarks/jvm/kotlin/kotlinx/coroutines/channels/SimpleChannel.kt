@@ -51,7 +51,15 @@ public abstract class SimpleChannel {
     abstract suspend fun suspendSend(element: Int)
 }
 
-class NonCancellableChannel : SimpleChannel() {
+interface Cancellable {
+    suspend fun cancel()
+}
+
+interface Reusable {
+    suspend fun reuse()
+}
+
+abstract class NonCancellableChannel : SimpleChannel() {
     override suspend fun suspendReceive(): Int = suspendCoroutineUninterceptedOrReturn {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -64,7 +72,7 @@ class NonCancellableChannel : SimpleChannel() {
     }
 }
 
-class CancellableChannel : SimpleChannel() {
+abstract class CancellableChannel : SimpleChannel(), Cancellable {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutine {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -75,9 +83,17 @@ class CancellableChannel : SimpleChannel() {
         producer = it.intercepted()
         COROUTINE_SUSPENDED
     }
+
+    abstract override suspend fun cancel()
 }
 
-class CancellableReusableChannel : SimpleChannel() {
+class BasicCancellableChannel : CancellableChannel() {
+    override suspend fun cancel() {
+        // Basic cancellation implementation
+    }
+}
+
+abstract class CancellableReusableChannel : CancellableChannel(), Reusable {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutineReusable {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -87,5 +103,18 @@ class CancellableReusableChannel : SimpleChannel() {
         enqueuedValue = element
         producer = it.intercepted()
         COROUTINE_SUSPENDED
+    }
+
+    abstract override suspend fun cancel()
+    abstract override suspend fun reuse()
+}
+
+class BasicCancellableReusableChannel : CancellableReusableChannel() {
+    override suspend fun cancel() {
+        // Basic cancellation implementation
+    }
+
+    override suspend fun reuse() {
+        // Basic reuse implementation
     }
 }
