@@ -13,45 +13,44 @@ import java.util.concurrent.*
 open class SimpleChannelBenchmark {
 
     private val iterations = 10_000
+    private val channelFactory = ChannelFactory()
+    private val channelTester = ChannelTester()
 
+    @Benchmark
+    fun cancellable() = channelTester.testChannel(channelFactory.createCancellableChannel(), iterations)
+
+    @Benchmark
+    fun cancellableReusable() = channelTester.testChannel(channelFactory.createCancellableReusableChannel(), iterations)
+
+    @Benchmark
+    fun nonCancellable() = channelTester.testChannel(channelFactory.createNonCancellableChannel(), iterations)
+}
+
+class ChannelFactory {
+    fun createCancellableChannel(): CancellableChannel {
+        return CancellableChannel()
+    }
+
+    fun createCancellableReusableChannel(): CancellableReusableChannel {
+        return CancellableReusableChannel()
+    }
+
+    fun createNonCancellableChannel(): NonCancellableChannel {
+        return NonCancellableChannel()
+    }
+}
+
+class ChannelTester {
     @Volatile
     private var sink: Int = 0
 
-    @Benchmark
-    fun cancellable() = runBlocking {
-        val ch = CancellableChannel()
+    suspend fun testChannel(channel: Channel<Int>, iterations: Int) = coroutineScope {
         launch {
-            repeat(iterations) { ch.send(it) }
+            repeat(iterations) { channel.send(it) }
         }
 
         launch {
-            repeat(iterations) { sink = ch.receive() }
-        }
-    }
-
-    @Benchmark
-    fun cancellableReusable() = runBlocking {
-        val ch = CancellableReusableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
-        }
-
-        launch {
-            repeat(iterations) { sink = ch.receive() }
-        }
-    }
-
-    @Benchmark
-    fun nonCancellable() = runBlocking {
-        val ch = NonCancellableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
-        }
-
-        launch {
-            repeat(iterations) {
-                sink = ch.receive()
-            }
+            repeat(iterations) { sink = channel.receive() }
         }
     }
 }
