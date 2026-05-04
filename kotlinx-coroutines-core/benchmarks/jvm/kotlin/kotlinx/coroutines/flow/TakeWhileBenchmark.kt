@@ -17,10 +17,6 @@ open class TakeWhileBenchmark {
     @Param("1", "10", "100", "1000")
     private var size: Int = 0
 
-    private suspend inline fun Flow<Long>.consume() =
-        filter { it % 2L != 0L }
-            .map { it * it }.count()
-
     @Benchmark
     fun baseline() = runBlocking<Int> {
         (0L until size).asFlow().consume()
@@ -35,9 +31,15 @@ open class TakeWhileBenchmark {
     fun takeWhileViaCollectWhile() = runBlocking<Int> {
         (0L..Long.MAX_VALUE).asFlow().takeWhileViaCollectWhile { it < size }.consume()
     }
+}
 
+suspend inline fun Flow<Long>.consume() =
+    filter { it % 2L != 0L }
+        .map { it * it }.count()
+
+object FlowExtensions {
     // Direct implementation by checking predicate and throwing AbortFlowException
-    private fun <T> Flow<T>.takeWhileDirect(predicate: suspend (T) -> Boolean): Flow<T> = unsafeFlow {
+    fun <T> Flow<T>.takeWhileDirect(predicate: suspend (T) -> Boolean): Flow<T> = unsafeFlow {
         try {
             collect { value ->
                 if (predicate(value)) emit(value)
@@ -49,7 +51,7 @@ open class TakeWhileBenchmark {
     }
 
     // Essentially the same code, but reusing the logic via collectWhile function
-    private fun <T> Flow<T>.takeWhileViaCollectWhile(predicate: suspend (T) -> Boolean): Flow<T> = unsafeFlow {
+    fun <T> Flow<T>.takeWhileViaCollectWhile(predicate: suspend (T) -> Boolean): Flow<T> = unsafeFlow {
         // This return is needed to work around a bug in JS BE: KT-39227
         return@unsafeFlow collectWhile { value ->
             if (predicate(value)) {
