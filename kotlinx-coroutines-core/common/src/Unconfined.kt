@@ -8,10 +8,6 @@ import kotlin.jvm.*
  */
 internal object Unconfined : CoroutineDispatcher() {
 
-    override fun limitedParallelism(parallelism: Int, name: String?): CoroutineDispatcher {
-        throw UnsupportedOperationException("limitedParallelism is not supported for Dispatchers.Unconfined")
-    }
-
     override fun isDispatchNeeded(context: CoroutineContext): Boolean = false
 
     override fun dispatch(context: CoroutineContext, block: Runnable) {
@@ -39,4 +35,18 @@ internal class YieldContext : AbstractCoroutineContextElement(Key) {
 
     @JvmField
     var dispatcherWasUnconfined = false
+}
+
+/**
+ * A marker interface for coroutine dispatchers that support limited parallelism.
+ */
+internal interface LimitedParallelismDispatcher : CoroutineDispatcher {
+    fun limitedParallelism(parallelism: Int, name: String?): CoroutineDispatcher
+}
+
+/**
+ * A coroutine dispatcher that is confined to a specific thread or a pool of threads.
+ */
+internal abstract class ConfinedDispatcher : CoroutineDispatcher(), LimitedParallelismDispatcher {
+    abstract override fun limitedParallelism(parallelism: Int, name: String?): CoroutineDispatcher
 }
