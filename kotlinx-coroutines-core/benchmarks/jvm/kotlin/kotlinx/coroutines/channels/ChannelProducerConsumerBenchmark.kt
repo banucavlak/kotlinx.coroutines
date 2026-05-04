@@ -10,7 +10,6 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.Phaser
 import java.util.concurrent.TimeUnit
 
-
 /**
  * Benchmark to measure channel algorithm performance in terms of average time per `send-receive` pair;
  * actually, it measures the time for a batch of such operations separated into the specified number of consumers/producers.
@@ -28,10 +27,10 @@ import java.util.concurrent.TimeUnit
 @State(Scope.Benchmark)
 open class ChannelProducerConsumerBenchmark {
     @Param
-    private var _0_dispatcher: DispatcherCreator = DispatcherCreator.DEFAULT
+    private var _0_dispatcher: DispatcherCreator = DispatcherCreator.ForkJoin
 
     @Param
-    private var _1_channel: ChannelCreator = ChannelCreator.RENDEZVOUS
+    private var _1_channel: ChannelCreator = ChannelCreator.Rendezvous
 
     @Param("0", "1000")
     private var _2_coroutines: Int = 0
@@ -48,12 +47,16 @@ open class ChannelProducerConsumerBenchmark {
 
     private lateinit var dispatcher: CoroutineDispatcher
     private lateinit var channel: Channel<Int>
+    private lateinit var producerStrategy: ProducerStrategy
+    private lateinit var consumerStrategy: ConsumerStrategy
 
     @InternalCoroutinesApi
     @Setup
     fun setup() {
         dispatcher = _0_dispatcher.create(_4_parallelism)
         channel = _1_channel.create()
+        producerStrategy = if (_3_withSelect) SelectProducerStrategy(channel, _1_channel.create()) else SimpleProducerStrategy(channel)
+        consumerStrategy = if (_3_withSelect) SelectConsumerStrategy(channel, _1_channel.create()) else SimpleConsumerStrategy(channel)
     }
 
     @Benchmark
@@ -85,9 +88,8 @@ open class ChannelProducerConsumerBenchmark {
         // Run producers
         repeat(producers) {
             GlobalScope.launch(dispatcher) {
-                val dummy = if (_3_withSelect) _1_channel.create() else null
                 repeat(n / producers) {
-                    produce(it, dummy)
+                    producerStrategy.produce(it)
                 }
                 phaser.arrive()
             }
@@ -95,9 +97,8 @@ open class ChannelProducerConsumerBenchmark {
         // Run consumers
         repeat(consumers) {
             GlobalScope.launch(dispatcher) {
-                val dummy = if (_3_withSelect) _1_channel.create() else null
                 repeat(n / consumers) {
-                    consume(dummy)
+                    consumerStrategy.consume()
                 }
                 phaser.arrive()
             }
@@ -106,43 +107,75 @@ open class ChannelProducerConsumerBenchmark {
         phaser.arriveAndAwaitAdvance()
     }
 
-    private suspend fun produce(element: Int, dummy: Channel<Int>?) {
-        if (_3_withSelect) {
+    private interface ProducerStrategy {
+        suspend fun produce(element: Int)
+    }
+
+    private class SimpleProducerStrategy(private val channel: Channel<Int>) : ProducerStrategy {
+        override suspend fun produce(element: Int) {
+            channel.send(element)
+            doWork(_5_workSize)
+        }
+    }
+
+    private class SelectProducerStrategy(private val channel: Channel<Int>, private val dummy: Channel<Int>) : ProducerStrategy {
+        override suspend fun produce(element: Int) {
             select<Unit> {
                 channel.onSend(element) {}
-                dummy!!.onReceive {}
+                dummy.onReceive {}
             }
-        } else {
-            channel.send(element)
+            doWork(_5_workSize)
         }
-        doWork(_5_workSize)
     }
 
-    private suspend fun consume(dummy: Channel<Int>?) {
-        if (_3_withSelect) {
+    private interface ConsumerStrategy {
+        suspend fun consume()
+    }
+
+    private class SimpleConsumerStrategy(private val channel: Channel<Int>) : ConsumerStrategy {
+        override suspend fun consume() {
+            channel.receive()
+            doWork(_5_workSize)
+        }
+    }
+
+    private class SelectConsumerStrategy(private val channel: Channel<Int>, private val dummy: Channel<Int>) : ConsumerStrategy {
+        override suspend fun consume() {
             select<Unit> {
                 channel.onReceive {}
-                dummy!!.onReceive {}
+                dummy.onReceive {}
             }
-        } else {
-            channel.receive()
+            doWork(_5_workSize)
         }
-        doWork(_5_workSize)
     }
 }
 
-enum class DispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism ->  ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+interface DispatcherCreator {
+    fun create(parallelism: Int): CoroutineDispatcher
 }
 
-enum class ChannelCreator(private val capacity: Int) {
-    RENDEZVOUS(Channel.RENDEZVOUS),
-    BUFFERED_16(16),
-    BUFFERED_64(64),
-    BUFFERED_UNLIMITED(Channel.UNLIMITED);
+class ForkJoinDispatcherCreator : DispatcherCreator {
+    override fun create(parallelism: Int): CoroutineDispatcher = ForkJoinPool(parallelism).asCoroutineDispatcher()
+}
 
-    fun create(): Channel<Int> = Channel(capacity)
+class DefaultDispatcherCreator : DispatcherCreator {
+    override fun create(parallelism: Int): CoroutineDispatcher = CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher()
+}
+
+interface ChannelCreator {
+    fun create(): Channel<Int>
+}
+
+class RendezvousChannelCreator : ChannelCreator {
+    override fun create(): Channel<Int> = Channel(Channel.RENDEZVOUS)
+}
+
+class BufferedChannelCreator(private val capacity: Int) : ChannelCreator {
+    override fun create(): Channel<Int> = Channel(capacity)
+}
+
+class UnlimitedChannelCreator : ChannelCreator {
+    override fun create(): Channel<Int> = Channel(Channel.UNLIMITED)
 }
 
 private fun doWork(workSize: Int): Unit = doGeomDistrWork(workSize)
