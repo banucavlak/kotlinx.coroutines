@@ -4,7 +4,32 @@ import kotlinx.coroutines.*
 import kotlin.coroutines.*
 import kotlin.coroutines.intrinsics.*
 
-public abstract class SimpleChannel {
+// Define an interface for channels that support sending and receiving
+public interface Channel {
+    suspend fun send(element: Int)
+    suspend fun receive(): Int
+}
+
+// Define an interface for cancellable channels
+public interface CancellableChannel : Channel {
+    override suspend fun send(element: Int)
+    override suspend fun receive(): Int
+}
+
+// Define an interface for reusable channels
+public interface ReusableChannel : Channel {
+    override suspend fun send(element: Int)
+    override suspend fun receive(): Int
+}
+
+// Define an interface for cancellable and reusable channels
+public interface CancellableReusableChannel : CancellableChannel, ReusableChannel {
+    override suspend fun send(element: Int)
+    override suspend fun receive(): Int
+}
+
+// Define a base class for simple channels
+public abstract class SimpleChannelImpl : Channel {
     companion object {
         const val NULL_SURROGATE: Int = -1
     }
@@ -16,7 +41,7 @@ public abstract class SimpleChannel {
     @JvmField
     protected var consumer: Continuation<Int>? = null
 
-    suspend fun send(element: Int) {
+    override suspend fun send(element: Int) {
         require(element != NULL_SURROGATE)
         if (offer(element)) {
             return
@@ -35,7 +60,7 @@ public abstract class SimpleChannel {
         return true
     }
 
-    suspend fun receive(): Int {
+    override suspend fun receive(): Int {
         // Cached value
         if (enqueuedValue != NULL_SURROGATE) {
             val result = enqueuedValue
@@ -51,7 +76,8 @@ public abstract class SimpleChannel {
     abstract suspend fun suspendSend(element: Int)
 }
 
-class NonCancellableChannel : SimpleChannel() {
+// Define a class for non-cancellable channels
+class NonCancellableChannel : SimpleChannelImpl() {
     override suspend fun suspendReceive(): Int = suspendCoroutineUninterceptedOrReturn {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -64,7 +90,8 @@ class NonCancellableChannel : SimpleChannel() {
     }
 }
 
-class CancellableChannel : SimpleChannel() {
+// Define a class for cancellable channels
+class CancellableChannelImpl : SimpleChannelImpl(), CancellableChannel {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutine {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -77,7 +104,8 @@ class CancellableChannel : SimpleChannel() {
     }
 }
 
-class CancellableReusableChannel : SimpleChannel() {
+// Define a class for cancellable and reusable channels
+class CancellableReusableChannelImpl : SimpleChannelImpl(), CancellableReusableChannel {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutineReusable {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
