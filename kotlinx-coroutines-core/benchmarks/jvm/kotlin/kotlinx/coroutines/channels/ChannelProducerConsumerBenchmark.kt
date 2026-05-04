@@ -10,7 +10,6 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.Phaser
 import java.util.concurrent.TimeUnit
 
-
 /**
  * Benchmark to measure channel algorithm performance in terms of average time per `send-receive` pair;
  * actually, it measures the time for a batch of such operations separated into the specified number of consumers/producers.
@@ -61,7 +60,7 @@ open class ChannelProducerConsumerBenchmark {
         if (_2_coroutines != 0) return
         val producers = max(1, _4_parallelism - 1)
         val consumers = 1
-        run(producers, consumers)
+        runBenchmark(producers, consumers)
     }
 
     @Benchmark
@@ -69,25 +68,47 @@ open class ChannelProducerConsumerBenchmark {
         if (_2_coroutines != 0) return
         val producers = 1
         val consumers = max(1, _4_parallelism - 1)
-        run(producers, consumers)
+        runBenchmark(producers, consumers)
     }
 
     @Benchmark
     fun mpmc() {
         val producers = if (_2_coroutines == 0) (_4_parallelism + 1) / 2 else _2_coroutines / 2
         val consumers = producers
-        run(producers, consumers)
+        runBenchmark(producers, consumers)
     }
 
-    private fun run(producers: Int, consumers: Int) {
-        val n = (APPROX_BATCH_SIZE / producers * producers) / consumers * consumers
-        val phaser = Phaser(producers + consumers + 1)
+    private fun runBenchmark(producers: Int, consumers: Int) {
+        val benchmarkRunner = BenchmarkRunner(
+            dispatcher,
+            channel,
+            producers,
+            consumers,
+            _3_withSelect,
+            _5_workSize
+        )
+        benchmarkRunner.run()
+    }
+}
+
+class BenchmarkRunner(
+    private val dispatcher: CoroutineDispatcher,
+    private val channel: Channel<Int>,
+    private val producers: Int,
+    private val consumers: Int,
+    private val withSelect: Boolean,
+    private val workSize: Int
+) {
+    private val n = (APPROX_BATCH_SIZE / producers * producers) / consumers * consumers
+    private val phaser = Phaser(producers + consumers + 1)
+
+    fun run() {
         // Run producers
         repeat(producers) {
             GlobalScope.launch(dispatcher) {
-                val dummy = if (_3_withSelect) _1_channel.create() else null
+                val producer = Producer(channel, withSelect, workSize)
                 repeat(n / producers) {
-                    produce(it, dummy)
+                    producer.produce(it)
                 }
                 phaser.arrive()
             }
@@ -95,9 +116,9 @@ open class ChannelProducerConsumerBenchmark {
         // Run consumers
         repeat(consumers) {
             GlobalScope.launch(dispatcher) {
-                val dummy = if (_3_withSelect) _1_channel.create() else null
+                val consumer = Consumer(channel, withSelect, workSize)
                 repeat(n / consumers) {
-                    consume(dummy)
+                    consumer.consume()
                 }
                 phaser.arrive()
             }
@@ -105,9 +126,17 @@ open class ChannelProducerConsumerBenchmark {
         // Wait until work is done
         phaser.arriveAndAwaitAdvance()
     }
+}
 
-    private suspend fun produce(element: Int, dummy: Channel<Int>?) {
-        if (_3_withSelect) {
+class Producer(
+    private val channel: Channel<Int>,
+    private val withSelect: Boolean,
+    private val workSize: Int
+) {
+    private val dummy = if (withSelect) ChannelCreator.RENDEZVOUS.create() else null
+
+    suspend fun produce(element: Int) {
+        if (withSelect) {
             select<Unit> {
                 channel.onSend(element) {}
                 dummy!!.onReceive {}
@@ -115,11 +144,19 @@ open class ChannelProducerConsumerBenchmark {
         } else {
             channel.send(element)
         }
-        doWork(_5_workSize)
+        doWork(workSize)
     }
+}
 
-    private suspend fun consume(dummy: Channel<Int>?) {
-        if (_3_withSelect) {
+class Consumer(
+    private val channel: Channel<Int>,
+    private val withSelect: Boolean,
+    private val workSize: Int
+) {
+    private val dummy = if (withSelect) ChannelCreator.RENDEZVOUS.create() else null
+
+    suspend fun consume() {
+        if (withSelect) {
             select<Unit> {
                 channel.onReceive {}
                 dummy!!.onReceive {}
@@ -127,22 +164,68 @@ open class ChannelProducerConsumerBenchmark {
         } else {
             channel.receive()
         }
-        doWork(_5_workSize)
+        doWork(workSize)
     }
 }
 
-enum class DispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism ->  ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+interface Dispatcher {
+    fun create(parallelism: Int): CoroutineDispatcher
 }
 
-enum class ChannelCreator(private val capacity: Int) {
-    RENDEZVOUS(Channel.RENDEZVOUS),
-    BUFFERED_16(16),
-    BUFFERED_64(64),
-    BUFFERED_UNLIMITED(Channel.UNLIMITED);
+class ForkJoinDispatcher : Dispatcher {
+    override fun create(parallelism: Int): CoroutineDispatcher {
+        return ForkJoinPool(parallelism).asCoroutineDispatcher()
+    }
+}
 
-    fun create(): Channel<Int> = Channel(capacity)
+class DefaultDispatcher : Dispatcher {
+    override fun create(parallelism: Int): CoroutineDispatcher {
+        return CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher()
+    }
+}
+
+enum class DispatcherCreator {
+    FORK_JOIN, DEFAULT
+}
+
+class DispatcherFactory {
+    fun createDispatcher(dispatcherCreator: DispatcherCreator, parallelism: Int): CoroutineDispatcher {
+        return when (dispatcherCreator) {
+            DispatcherCreator.FORK_JOIN -> ForkJoinDispatcher().create(parallelism)
+            DispatcherCreator.DEFAULT -> DefaultDispatcher().create(parallelism)
+        }
+    }
+}
+
+interface ChannelFactory {
+    fun create(): Channel<Int>
+}
+
+class RendezvousChannelFactory : ChannelFactory {
+    override fun create(): Channel<Int> = Channel(Channel.RENDEZVOUS)
+}
+
+class BufferedChannelFactory(private val capacity: Int) : ChannelFactory {
+    override fun create(): Channel<Int> = Channel(capacity)
+}
+
+class UnlimitedChannelFactory : ChannelFactory {
+    override fun create(): Channel<Int> = Channel(Channel.UNLIMITED)
+}
+
+enum class ChannelCreator {
+    RENDEZVOUS, BUFFERED_16, BUFFERED_64, BUFFERED_UNLIMITED
+}
+
+class ChannelFactoryImpl {
+    fun createChannel(channelCreator: ChannelCreator): Channel<Int> {
+        return when (channelCreator) {
+            ChannelCreator.RENDEZVOUS -> RendezvousChannelFactory().create()
+            ChannelCreator.BUFFERED_16 -> BufferedChannelFactory(16).create()
+            ChannelCreator.BUFFERED_64 -> BufferedChannelFactory(64).create()
+            ChannelCreator.BUFFERED_UNLIMITED -> UnlimitedChannelFactory().create()
+        }
+    }
 }
 
 private fun doWork(workSize: Int): Unit = doGeomDistrWork(workSize)
