@@ -4,20 +4,22 @@ import kotlinx.coroutines.*
 import kotlin.coroutines.*
 import kotlin.coroutines.intrinsics.*
 
-public abstract class SimpleChannel {
-    companion object {
-        const val NULL_SURROGATE: Int = -1
-    }
+// Constants class
+object Constants {
+    const val NULL_SURROGATE: Int = -1
+}
 
+// Coroutine management class
+public abstract class CoroutineManager {
     @JvmField
     protected var producer: Continuation<Unit>? = null
     @JvmField
-    protected var enqueuedValue: Int = NULL_SURROGATE
+    protected var enqueuedValue: Int = Constants.NULL_SURROGATE
     @JvmField
     protected var consumer: Continuation<Int>? = null
 
     suspend fun send(element: Int) {
-        require(element != NULL_SURROGATE)
+        require(element != Constants.NULL_SURROGATE)
         if (offer(element)) {
             return
         }
@@ -37,9 +39,9 @@ public abstract class SimpleChannel {
 
     suspend fun receive(): Int {
         // Cached value
-        if (enqueuedValue != NULL_SURROGATE) {
+        if (enqueuedValue != Constants.NULL_SURROGATE) {
             val result = enqueuedValue
-            enqueuedValue = NULL_SURROGATE
+            enqueuedValue = Constants.NULL_SURROGATE
             producer!!.resume(Unit)
             return result
         }
@@ -51,7 +53,28 @@ public abstract class SimpleChannel {
     abstract suspend fun suspendSend(element: Int)
 }
 
-class NonCancellableChannel : SimpleChannel() {
+// Business logic class
+public abstract class SimpleChannel {
+    protected val coroutineManager: CoroutineManager
+
+    constructor(coroutineManager: CoroutineManager) {
+        this.coroutineManager = coroutineManager
+    }
+
+    suspend fun send(element: Int) = coroutineManager.send(element)
+    suspend fun receive(): Int = coroutineManager.receive()
+}
+
+class NonCancellableChannel : SimpleChannel(NonCancellableCoroutineManager()) {
+}
+
+class CancellableChannel : SimpleChannel(CancellableCoroutineManager()) {
+}
+
+class CancellableReusableChannel : SimpleChannel(CancellableReusableCoroutineManager()) {
+}
+
+class NonCancellableCoroutineManager : CoroutineManager() {
     override suspend fun suspendReceive(): Int = suspendCoroutineUninterceptedOrReturn {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -64,7 +87,7 @@ class NonCancellableChannel : SimpleChannel() {
     }
 }
 
-class CancellableChannel : SimpleChannel() {
+class CancellableCoroutineManager : CoroutineManager() {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutine {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
@@ -77,7 +100,7 @@ class CancellableChannel : SimpleChannel() {
     }
 }
 
-class CancellableReusableChannel : SimpleChannel() {
+class CancellableReusableCoroutineManager : CoroutineManager() {
     override suspend fun suspendReceive(): Int = suspendCancellableCoroutineReusable {
         consumer = it.intercepted()
         COROUTINE_SUSPENDED
