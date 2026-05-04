@@ -17,41 +17,64 @@ open class SimpleChannelBenchmark {
     @Volatile
     private var sink: Int = 0
 
-    @Benchmark
-    fun cancellable() = runBlocking {
-        val ch = CancellableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
+    private interface Channel {
+        suspend fun send(value: Int)
+        suspend fun receive(): Int
+    }
+
+    private class CancellableChannel : Channel {
+        private val channel = Channel<Int>()
+
+        override suspend fun send(value: Int) {
+            channel.send(value)
         }
 
-        launch {
-            repeat(iterations) { sink = ch.receive() }
+        override suspend fun receive(): Int {
+            return channel.receive()
+        }
+    }
+
+    private class CancellableReusableChannel : Channel {
+        private val channel = Channel<Int>()
+
+        override suspend fun send(value: Int) {
+            channel.send(value)
+        }
+
+        override suspend fun receive(): Int {
+            return channel.receive()
+        }
+    }
+
+    private class NonCancellableChannel : Channel {
+        private val channel = Channel<Int>()
+
+        override suspend fun send(value: Int) {
+            channel.send(value)
+        }
+
+        override suspend fun receive(): Int {
+            return channel.receive()
         }
     }
 
     @Benchmark
-    fun cancellableReusable() = runBlocking {
-        val ch = CancellableReusableChannel()
+    fun benchmark(channel: Channel) = runBlocking {
         launch {
-            repeat(iterations) { ch.send(it) }
+            repeat(iterations) { channel.send(it) }
         }
 
         launch {
-            repeat(iterations) { sink = ch.receive() }
+            repeat(iterations) { sink = channel.receive() }
         }
     }
 
     @Benchmark
-    fun nonCancellable() = runBlocking {
-        val ch = NonCancellableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
-        }
+    fun cancellable() = benchmark(CancellableChannel())
 
-        launch {
-            repeat(iterations) {
-                sink = ch.receive()
-            }
-        }
-    }
+    @Benchmark
+    fun cancellableReusable() = benchmark(CancellableReusableChannel())
+
+    @Benchmark
+    fun nonCancellable() = benchmark(NonCancellableChannel())
 }
