@@ -15,62 +15,76 @@ import java.util.concurrent.*
 @State(Scope.Benchmark)
 open class SemaphoreBenchmark {
     @Param
-    private var _1_dispatcher: SemaphoreBenchDispatcherCreator = SemaphoreBenchDispatcherCreator.DEFAULT
+    private var dispatcherCreator: SemaphoreBenchDispatcherCreator = SemaphoreBenchDispatcherCreator.DEFAULT
 
     @Param("0", "1000")
-    private var _2_coroutines: Int = 0
+    private var numCoroutines: Int = 0
 
     @Param("1", "2", "4", "8", "32", "128", "100000")
-    private var _3_maxPermits: Int = 0
+    private var maxPermits: Int = 0
 
     @Param("1", "2", "4", "8", "16") // local machine
 //    @Param("1", "2", "4", "8", "16", "32", "64", "128") // Server
-    private var _4_parallelism: Int = 0
+    private var parallelism: Int = 0
 
-    private lateinit var dispatcher: CoroutineDispatcher
-    private var coroutines = 0
+    private lateinit var coroutineManager: CoroutineManager
+    private lateinit var semaphoreManager: SemaphoreManager
 
     @InternalCoroutinesApi
     @Setup
     fun setup() {
-        dispatcher = _1_dispatcher.create(_4_parallelism)
-        coroutines = if (_2_coroutines == 0) _4_parallelism else _2_coroutines
+        val dispatcher = DispatcherFactory.createDispatcher(dispatcherCreator, parallelism)
+        coroutineManager = CoroutineManager(dispatcher, numCoroutines, parallelism)
+        semaphoreManager = SemaphoreManager(maxPermits)
     }
 
     @Benchmark
-    fun semaphore() = runBlocking {
-        val n = BATCH_SIZE / coroutines
-        val semaphore = Semaphore(_3_maxPermits)
-        val jobs = ArrayList<Job>(coroutines)
-        repeat(coroutines) {
+    fun semaphore() = coroutineManager.runBenchmark { semaphoreManager.semaphore() }
+
+    @Benchmark
+    fun channelAsSemaphore() = coroutineManager.runBenchmark { semaphoreManager.channelAsSemaphore() }
+}
+
+class CoroutineManager(private val dispatcher: CoroutineDispatcher, private val numCoroutines: Int, private val parallelism: Int) {
+    fun runBenchmark(benchmark: suspend () -> Unit) = runBlocking {
+        val n = BATCH_SIZE / getNumCoroutines()
+        val jobs = ArrayList<Job>(getNumCoroutines())
+        repeat(getNumCoroutines()) {
             jobs += GlobalScope.launch {
                 repeat(n) {
-                    semaphore.withPermit {
-                        doGeomDistrWork(WORK_INSIDE)
-                    }
-                    doGeomDistrWork(WORK_OUTSIDE)
+                    benchmark()
                 }
             }
         }
         jobs.forEach { it.join() }
     }
 
-    @Benchmark
-    fun channelAsSemaphore() = runBlocking {
-        val n = BATCH_SIZE / coroutines
-        val semaphore = Channel<Unit>(_3_maxPermits)
-        val jobs = ArrayList<Job>(coroutines)
-        repeat(coroutines) {
-            jobs += GlobalScope.launch {
-                repeat(n) {
-                    semaphore.send(Unit) // acquire
-                    doGeomDistrWork(WORK_INSIDE)
-                    semaphore.receive() // release
-                    doGeomDistrWork(WORK_OUTSIDE)
-                }
-            }
+    private fun getNumCoroutines(): Int {
+        return if (numCoroutines == 0) parallelism else numCoroutines
+    }
+}
+
+class SemaphoreManager(private val maxPermits: Int) {
+    suspend fun semaphore() {
+        val semaphore = Semaphore(maxPermits)
+        semaphore.withPermit {
+            doGeomDistrWork(WORK_INSIDE)
         }
-        jobs.forEach { it.join() }
+        doGeomDistrWork(WORK_OUTSIDE)
+    }
+
+    suspend fun channelAsSemaphore() {
+        val semaphore = Channel<Unit>(maxPermits)
+        semaphore.send(Unit) // acquire
+        doGeomDistrWork(WORK_INSIDE)
+        semaphore.receive() // release
+        doGeomDistrWork(WORK_OUTSIDE)
+    }
+}
+
+object DispatcherFactory {
+    fun createDispatcher(dispatcherCreator: SemaphoreBenchDispatcherCreator, parallelism: Int): CoroutineDispatcher {
+        return dispatcherCreator.create(parallelism)
     }
 }
 
