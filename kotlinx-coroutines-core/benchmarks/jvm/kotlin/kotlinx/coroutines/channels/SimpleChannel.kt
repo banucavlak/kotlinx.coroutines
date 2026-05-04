@@ -4,7 +4,9 @@ import kotlinx.coroutines.*
 import kotlin.coroutines.*
 import kotlin.coroutines.intrinsics.*
 
-public abstract class SimpleChannel {
+public abstract class SimpleChannel(
+    private val continuationHandler: ContinuationHandler,
+) {
     companion object {
         const val NULL_SURROGATE: Int = -1
     }
@@ -51,41 +53,78 @@ public abstract class SimpleChannel {
     abstract suspend fun suspendSend(element: Int)
 }
 
-class NonCancellableChannel : SimpleChannel() {
-    override suspend fun suspendReceive(): Int = suspendCoroutineUninterceptedOrReturn {
-        consumer = it.intercepted()
-        COROUTINE_SUSPENDED
-    }
+interface ContinuationHandler {
+    suspend fun <T> handleContinuation(suspendBlock: suspend (Continuation<T>) -> Any): T
+}
 
-    override suspend fun suspendSend(element: Int) = suspendCoroutineUninterceptedOrReturn<Unit> {
-        enqueuedValue = element
-        producer = it.intercepted()
-        COROUTINE_SUSPENDED
+class NonCancellableContinuationHandler : ContinuationHandler {
+    override suspend fun <T> handleContinuation(suspendBlock: suspend (Continuation<T>) -> Any): T {
+        return suspendCoroutineUninterceptedOrReturn { continuation ->
+            suspendBlock(continuation)
+            COROUTINE_SUSPENDED
+        }
     }
 }
 
-class CancellableChannel : SimpleChannel() {
-    override suspend fun suspendReceive(): Int = suspendCancellableCoroutine {
-        consumer = it.intercepted()
-        COROUTINE_SUSPENDED
-    }
-
-    override suspend fun suspendSend(element: Int) = suspendCancellableCoroutine<Unit> {
-        enqueuedValue = element
-        producer = it.intercepted()
-        COROUTINE_SUSPENDED
+class CancellableContinuationHandler : ContinuationHandler {
+    override suspend fun <T> handleContinuation(suspendBlock: suspend (Continuation<T>) -> Any): T {
+        return suspendCancellableCoroutine { continuation ->
+            suspendBlock(continuation)
+            COROUTINE_SUSPENDED
+        }
     }
 }
 
-class CancellableReusableChannel : SimpleChannel() {
-    override suspend fun suspendReceive(): Int = suspendCancellableCoroutineReusable {
-        consumer = it.intercepted()
-        COROUTINE_SUSPENDED
+class CancellableReusableContinuationHandler : ContinuationHandler {
+    override suspend fun <T> handleContinuation(suspendBlock: suspend (Continuation<T>) -> Any): T {
+        return suspendCancellableCoroutineReusable { continuation ->
+            suspendBlock(continuation)
+            COROUTINE_SUSPENDED
+        }
+    }
+}
+
+class NonCancellableChannel : SimpleChannel(NonCancellableContinuationHandler()) {
+    override suspend fun suspendReceive(): Int {
+        return continuationHandler.handleContinuation { continuation ->
+            consumer = continuation.intercepted()
+        }
     }
 
-    override suspend fun suspendSend(element: Int) = suspendCancellableCoroutineReusable<Unit> {
-        enqueuedValue = element
-        producer = it.intercepted()
-        COROUTINE_SUSPENDED
+    override suspend fun suspendSend(element: Int) {
+        continuationHandler.handleContinuation { continuation ->
+            enqueuedValue = element
+            producer = continuation.intercepted()
+        }
+    }
+}
+
+class CancellableChannel : SimpleChannel(CancellableContinuationHandler()) {
+    override suspend fun suspendReceive(): Int {
+        return continuationHandler.handleContinuation { continuation ->
+            consumer = continuation.intercepted()
+        }
+    }
+
+    override suspend fun suspendSend(element: Int) {
+        continuationHandler.handleContinuation { continuation ->
+            enqueuedValue = element
+            producer = continuation.intercepted()
+        }
+    }
+}
+
+class CancellableReusableChannel : SimpleChannel(CancellableReusableContinuationHandler()) {
+    override suspend fun suspendReceive(): Int {
+        return continuationHandler.handleContinuation { continuation ->
+            consumer = continuation.intercepted()
+        }
+    }
+
+    override suspend fun suspendSend(element: Int) {
+        continuationHandler.handleContinuation { continuation ->
+            enqueuedValue = element
+            producer = continuation.intercepted()
+        }
     }
 }
