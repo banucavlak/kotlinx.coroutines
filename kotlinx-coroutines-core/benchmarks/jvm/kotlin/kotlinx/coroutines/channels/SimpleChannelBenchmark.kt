@@ -17,40 +17,27 @@ open class SimpleChannelBenchmark {
     @Volatile
     private var sink: Int = 0
 
-    @Benchmark
-    fun cancellable() = runBlocking {
-        val ch = CancellableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
-        }
-
-        launch {
-            repeat(iterations) { sink = ch.receive() }
-        }
-    }
+    private val channelOperations = ChannelOperations()
 
     @Benchmark
-    fun cancellableReusable() = runBlocking {
-        val ch = CancellableReusableChannel()
-        launch {
-            repeat(iterations) { ch.send(it) }
-        }
-
-        launch {
-            repeat(iterations) { sink = ch.receive() }
-        }
-    }
+    fun cancellable() = channelOperations.benchmark(CancellableChannel(), iterations)
 
     @Benchmark
-    fun nonCancellable() = runBlocking {
-        val ch = NonCancellableChannel()
+    fun cancellableReusable() = channelOperations.benchmark(CancellableReusableChannel(), iterations)
+
+    @Benchmark
+    fun nonCancellable() = channelOperations.benchmark(NonCancellableChannel(), iterations)
+}
+
+class ChannelOperations {
+    suspend fun benchmark(channel: Channel<Int>, iterations: Int) = coroutineScope {
         launch {
-            repeat(iterations) { ch.send(it) }
+            repeat(iterations) { channel.send(it) }
         }
 
         launch {
             repeat(iterations) {
-                sink = ch.receive()
+                SimpleChannelBenchmark@sink = channel.receive()
             }
         }
     }
