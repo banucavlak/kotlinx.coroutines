@@ -15,7 +15,7 @@ import java.util.concurrent.*
 @State(Scope.Benchmark)
 open class SemaphoreBenchmark {
     @Param
-    private var _1_dispatcher: SemaphoreBenchDispatcherCreator = SemaphoreBenchDispatcherCreator.DEFAULT
+    private var _1_dispatcher: DispatcherCreator = ForkJoinDispatcherCreator()
 
     @Param("0", "1000")
     private var _2_coroutines: Int = 0
@@ -74,9 +74,20 @@ open class SemaphoreBenchmark {
     }
 }
 
-enum class SemaphoreBenchDispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism -> ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+interface DispatcherCreator {
+    fun create(parallelism: Int): CoroutineDispatcher
+}
+
+class ForkJoinDispatcherCreator : DispatcherCreator {
+    override fun create(parallelism: Int): CoroutineDispatcher {
+        return ForkJoinPool(parallelism).asCoroutineDispatcher()
+    }
+}
+
+class DefaultDispatcherCreator : DispatcherCreator {
+    override fun create(parallelism: Int): CoroutineDispatcher {
+        return CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher()
+    }
 }
 
 private const val WORK_INSIDE = 50
