@@ -13,11 +13,11 @@ import java.util.concurrent.*
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
 @State(Scope.Benchmark)
-open class SemaphoreBenchmark {
+open class SemaphoreBenchmark(
+    private val coroutineScope: CoroutineScope = CoroutineScope(Dispatchers.Default),
+    private val _1_dispatcher: SemaphoreBenchDispatcherCreator = SemaphoreBenchDispatcherCreator.DEFAULT
+) {
     @Param
-    private var _1_dispatcher: SemaphoreBenchDispatcherCreator = SemaphoreBenchDispatcherCreator.DEFAULT
-
-    @Param("0", "1000")
     private var _2_coroutines: Int = 0
 
     @Param("1", "2", "4", "8", "32", "128", "100000")
@@ -38,12 +38,12 @@ open class SemaphoreBenchmark {
     }
 
     @Benchmark
-    fun semaphore() = runBlocking {
+    fun semaphore() = coroutineScope.runBlocking {
         val n = BATCH_SIZE / coroutines
         val semaphore = Semaphore(_3_maxPermits)
         val jobs = ArrayList<Job>(coroutines)
         repeat(coroutines) {
-            jobs += GlobalScope.launch {
+            jobs += coroutineScope.launch {
                 repeat(n) {
                     semaphore.withPermit {
                         doGeomDistrWork(WORK_INSIDE)
@@ -56,12 +56,12 @@ open class SemaphoreBenchmark {
     }
 
     @Benchmark
-    fun channelAsSemaphore() = runBlocking {
+    fun channelAsSemaphore() = coroutineScope.runBlocking {
         val n = BATCH_SIZE / coroutines
         val semaphore = Channel<Unit>(_3_maxPermits)
         val jobs = ArrayList<Job>(coroutines)
         repeat(coroutines) {
-            jobs += GlobalScope.launch {
+            jobs += coroutineScope.launch {
                 repeat(n) {
                     semaphore.send(Unit) // acquire
                     doGeomDistrWork(WORK_INSIDE)
