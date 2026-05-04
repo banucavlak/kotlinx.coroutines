@@ -29,12 +29,14 @@ open class SemaphoreBenchmark {
 
     private lateinit var dispatcher: CoroutineDispatcher
     private var coroutines = 0
+    private lateinit var benchmarkEnvironment: BenchmarkEnvironment
 
     @InternalCoroutinesApi
     @Setup
     fun setup() {
-        dispatcher = _1_dispatcher.create(_4_parallelism)
-        coroutines = if (_2_coroutines == 0) _4_parallelism else _2_coroutines
+        benchmarkEnvironment = BenchmarkEnvironment(_1_dispatcher, _4_parallelism, _2_coroutines)
+        dispatcher = benchmarkEnvironment.dispatcher
+        coroutines = benchmarkEnvironment.coroutines
     }
 
     @Benchmark
@@ -74,11 +76,26 @@ open class SemaphoreBenchmark {
     }
 }
 
+class BenchmarkEnvironment(
+    private val dispatcherCreator: SemaphoreBenchDispatcherCreator,
+    private val parallelism: Int,
+    private val coroutines: Int
+) {
+    val dispatcher: CoroutineDispatcher = dispatcherCreator.create(parallelism)
+    val coroutinesCount: Int = if (coroutines == 0) parallelism else coroutines
+}
+
 enum class SemaphoreBenchDispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
     FORK_JOIN({ parallelism -> ForkJoinPool(parallelism).asCoroutineDispatcher() }),
     DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
 }
 
-private const val WORK_INSIDE = 50
-private const val WORK_OUTSIDE = 50
-private const val BATCH_SIZE = 100000
+object Constants {
+    const val WORK_INSIDE = 50
+    const val WORK_OUTSIDE = 50
+    const val BATCH_SIZE = 100000
+}
+
+private fun doGeomDistrWork(work: Int) {
+    // implementation of doGeomDistrWork
+}
