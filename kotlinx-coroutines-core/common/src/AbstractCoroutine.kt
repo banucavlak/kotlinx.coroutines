@@ -37,7 +37,10 @@ public abstract class AbstractCoroutine<in T>(
     parentContext: CoroutineContext,
     initParentJob: Boolean,
     active: Boolean
-) : JobSupport(active), Job, Continuation<T>, CoroutineScope {
+) : JobSupport(active), Continuation<T> by ContinuationImpl(this), CoroutineScope by CoroutineScopeImpl(this) {
+
+    private val continuation = ContinuationImpl(this)
+    private val coroutineScope = CoroutineScopeImpl(this)
 
     init {
         /*
@@ -132,5 +135,16 @@ public abstract class AbstractCoroutine<in T>(
      */
     public fun <R> start(start: CoroutineStart, receiver: R, block: suspend R.() -> T) {
         start(block, receiver, this)
+    }
+
+    private inner class ContinuationImpl(private val coroutine: AbstractCoroutine<T>) : Continuation<T> {
+        override fun resumeWith(result: Result<T>) {
+            coroutine.resumeWith(result)
+        }
+    }
+
+    private inner class CoroutineScopeImpl(private val coroutine: AbstractCoroutine<T>) : CoroutineScope {
+        override val coroutineContext: CoroutineContext
+            get() = coroutine.context
     }
 }
