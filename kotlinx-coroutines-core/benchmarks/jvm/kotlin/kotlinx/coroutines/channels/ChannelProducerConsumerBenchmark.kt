@@ -10,12 +10,11 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.Phaser
 import java.util.concurrent.TimeUnit
 
-
 /**
  * Benchmark to measure channel algorithm performance in terms of average time per `send-receive` pair;
  * actually, it measures the time for a batch of such operations separated into the specified number of consumers/producers.
- * It uses different channels (rendezvous, buffered, unlimited; see [ChannelCreator]) and different dispatchers
- * (see [DispatcherCreator]). If the [_3_withSelect] property is set, it invokes `send` and
+ * It uses different channels (rendezvous, buffered, unlimited; see [RendezvousChannelCreator], [BufferedChannelCreator], [UnlimitedChannelCreator]) and different dispatchers
+ * (see [ForkJoinDispatcherCreator], [DefaultDispatcherCreator]). If the [_3_withSelect] property is set, it invokes `send` and
  * `receive` via [select], waiting on a local dummy channel simultaneously, simulating a "cancellation" channel.
  *
  * Please, be patient, this benchmark takes quite a lot of time to complete.
@@ -131,18 +130,80 @@ open class ChannelProducerConsumerBenchmark {
     }
 }
 
-enum class DispatcherCreator(val create: (parallelism: Int) -> CoroutineDispatcher) {
-    FORK_JOIN({ parallelism ->  ForkJoinPool(parallelism).asCoroutineDispatcher() }),
-    DEFAULT({ parallelism -> CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher() })
+interface RendezvousChannelCreator {
+    fun create(): Channel<Int>
 }
 
-enum class ChannelCreator(private val capacity: Int) {
-    RENDEZVOUS(Channel.RENDEZVOUS),
-    BUFFERED_16(16),
-    BUFFERED_64(64),
-    BUFFERED_UNLIMITED(Channel.UNLIMITED);
+interface BufferedChannelCreator {
+    fun create(): Channel<Int>
+}
 
-    fun create(): Channel<Int> = Channel(capacity)
+interface UnlimitedChannelCreator {
+    fun create(): Channel<Int>
+}
+
+enum class ChannelCreator {
+    RENDEZVOUS,
+    BUFFERED_16,
+    BUFFERED_64,
+    BUFFERED_UNLIMITED
+}
+
+class RendezvousChannelCreatorImpl : RendezvousChannelCreator {
+    override fun create(): Channel<Int> = Channel(Channel.RENDEZVOUS)
+}
+
+class BufferedChannelCreatorImpl(private val capacity: Int) : BufferedChannelCreator {
+    override fun create(): Channel<Int> = Channel(capacity)
+}
+
+class UnlimitedChannelCreatorImpl : UnlimitedChannelCreator {
+    override fun create(): Channel<Int> = Channel(Channel.UNLIMITED)
+}
+
+class ChannelFactory {
+    companion object {
+        fun create(channelCreator: ChannelCreator): Channel<Int> {
+            return when (channelCreator) {
+                ChannelCreator.RENDEZVOUS -> RendezvousChannelCreatorImpl().create()
+                ChannelCreator.BUFFERED_16 -> BufferedChannelCreatorImpl(16).create()
+                ChannelCreator.BUFFERED_64 -> BufferedChannelCreatorImpl(64).create()
+                ChannelCreator.BUFFERED_UNLIMITED -> UnlimitedChannelCreatorImpl().create()
+            }
+        }
+    }
+}
+
+interface ForkJoinDispatcherCreator {
+    fun create(parallelism: Int): CoroutineDispatcher
+}
+
+interface DefaultDispatcherCreator {
+    fun create(parallelism: Int): CoroutineDispatcher
+}
+
+enum class DispatcherCreator {
+    FORK_JOIN,
+    DEFAULT
+}
+
+class ForkJoinDispatcherCreatorImpl : ForkJoinDispatcherCreator {
+    override fun create(parallelism: Int): CoroutineDispatcher = ForkJoinPool(parallelism).asCoroutineDispatcher()
+}
+
+class DefaultDispatcherCreatorImpl : DefaultDispatcherCreator {
+    override fun create(parallelism: Int): CoroutineDispatcher = CoroutineScheduler(corePoolSize = parallelism, maxPoolSize = parallelism).asCoroutineDispatcher()
+}
+
+class DispatcherFactory {
+    companion object {
+        fun create(dispatcherCreator: DispatcherCreator, parallelism: Int): CoroutineDispatcher {
+            return when (dispatcherCreator) {
+                DispatcherCreator.FORK_JOIN -> ForkJoinDispatcherCreatorImpl().create(parallelism)
+                DispatcherCreator.DEFAULT -> DefaultDispatcherCreatorImpl().create(parallelism)
+            }
+        }
+    }
 }
 
 private fun doWork(workSize: Int): Unit = doGeomDistrWork(workSize)
